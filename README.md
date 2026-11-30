@@ -1,6 +1,7 @@
 # petstore CLI
 
 [![fern shield](https://img.shields.io/badge/%F0%9F%8C%BF-CLI%20generated%20by%20Fern-brightgreen)](https://buildwithfern.com?utm_source=github&utm_medium=github&utm_campaign=readme&utm_source=https%3A%2F%2Fgithub.com%2FPostman-AdiBarHalevi%2Fpetstore-cli)
+[![npm shield](https://img.shields.io/npm/v/@adi-postman-private/petstore-cli-test)](https://www.npmjs.com/package/@adi-postman-private/petstore-cli-test)
 
 Command-line interface for the petstore API.
 
@@ -25,6 +26,18 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Postman-AdiBarHalevi/pe
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://github.com/Postman-AdiBarHalevi/petstore-cli/releases/latest/download/petstore-installer.ps1 | iex"
+```
+
+### npm
+
+```bash
+npm install -g @adi-postman-private/petstore-cli-test
+```
+
+Or run it without installing:
+
+```bash
+npx @adi-postman-private/petstore-cli-test --help
 ```
 
 ### Homebrew (macOS / Linux)

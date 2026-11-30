@@ -53,6 +53,9 @@
         "skipIfNoDiff": false,
         "autoMerge": false
       },
+      "publish": {
+        "registry": "npm"
+      },
       "distribution": {
         "githubApp": {
           "appIdSecretName": "APP_ID",
@@ -144,6 +147,7 @@
     ".github/workflows/release.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/lockfile.yml",
+    ".github/workflows/publish-npm.yml",
     "petstore-sdk/Cargo.toml",
     "petstore-sdk/src/config.rs",
     "petstore-sdk/src/core/config_manager.rs",

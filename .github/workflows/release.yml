@@ -615,12 +615,25 @@ jobs:
             git push
           fi
 
+  publish-npm:
+    needs:
+      - plan
+      - host
+    uses: ./.github/workflows/publish-npm.yml
+    with:
+      plan: ${{ needs.plan.outputs.val }}
+    secrets: inherit
+    # publish jobs get escalated permissions
+    permissions:
+      contents: read
+
   announce:
     needs:
       - plan
       - host
       - publish-homebrew-formula
       - publish-scoop
+      - publish-npm
     # use "always() && ..." to allow us to wait for all publish jobs while
     # still allowing individual publish jobs to skip themselves (for prereleases).
     # "host" however must run to completion, no skipping allowed!

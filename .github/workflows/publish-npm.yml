@@ -1,0 +1,362 @@
+name: Publish to npm
+
+# Publishes the CLI to npm: one package for each platform that holds the binary of the release, then a small launcher package
+# that depends on them. release.yml starts it after the GitHub Release exists.
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+jobs:
+  platform:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      # Don't cancel sibling matrix jobs on first failure — let every
+      # platform that can publish do so. Publishing skips versions already
+      # on the registry, so re-running the failed jobs completes the
+      # release (the launcher waits for every platform package).
+      fail-fast: false
+      matrix:
+        include:
+          - rust-target: x86_64-unknown-linux-musl
+            archive: tar.gz
+            npm-platform-suffix: linux-x64
+            npm-os: linux
+            npm-cpu: x64
+          - rust-target: aarch64-unknown-linux-musl
+            archive: tar.gz
+            npm-platform-suffix: linux-arm64
+            npm-os: linux
+            npm-cpu: arm64
+          - rust-target: x86_64-apple-darwin
+            archive: tar.gz
+            npm-platform-suffix: darwin-x64
+            npm-os: darwin
+            npm-cpu: x64
+          - rust-target: aarch64-apple-darwin
+            archive: tar.gz
+            npm-platform-suffix: darwin-arm64
+            npm-os: darwin
+            npm-cpu: arm64
+          - rust-target: x86_64-pc-windows-msvc
+            archive: zip
+            npm-platform-suffix: win32-x64
+            npm-os: win32
+            npm-cpu: x64
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 'lts/Krypton'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download the binary of the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          TAG="${GITHUB_REF_NAME}"
+          SUFFIX="-${{ matrix.rust-target }}.${{ matrix.archive }}"
+
+          # Found by the target at the end of its name: cargo-dist names the archives after the cargo package.
+          ASSET_NAME=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
+            --jq ".assets[].name | select(endswith(\"${SUFFIX}\"))" | head -n1)
+          if [ -z "${ASSET_NAME}" ]; then
+            echo "::error::No asset ending in ${SUFFIX} on release ${TAG}. The release did not build this platform: its target is missing from dist-workspace.toml."
+            exit 1
+          fi
+
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${ASSET_NAME}" --dir "${RUNNER_TEMP}/archive"
+          mkdir -p "${RUNNER_TEMP}/unpacked" npm-binary
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            unzip -q "${RUNNER_TEMP}/archive/${ASSET_NAME}" -d "${RUNNER_TEMP}/unpacked"
+          else
+            tar -xzf "${RUNNER_TEMP}/archive/${ASSET_NAME}" -C "${RUNNER_TEMP}/unpacked"
+          fi
+          BINARY=$(find "${RUNNER_TEMP}/unpacked" -type f \( -name "petstore" -o -name "petstore.exe" \) | head -n1)
+          if [ -z "${BINARY}" ]; then
+            echo "::error::The archive ${ASSET_NAME} has no petstore in it."
+            exit 1
+          fi
+          cp "${BINARY}" npm-binary/
+      - name: Package and publish npm platform package
+        env:
+          NPM_REGISTRY_URL: 'https://registry.npmjs.org'
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          PLATFORM_PKG="@adi-postman-private/petstore-cli-test-${{ matrix.npm-platform-suffix }}"
+          PKG_DIR="npm-pkg/${PLATFORM_PKG}"
+          mkdir -p "${PKG_DIR}"
+
+          # The binary the download step took out of the archive of the release
+          BINARY_NAME="petstore"
+          if [[ "${{ matrix.rust-target }}" == *"windows"* ]]; then
+            BINARY_NAME="petstore.exe"
+          fi
+          cp "npm-binary/${BINARY_NAME}" "${PKG_DIR}/"
+
+          # Write platform package.json
+          cat > "${PKG_DIR}/package.json" <<PKGJSON
+          {
+            "name": "${PLATFORM_PKG}",
+            "version": "${VERSION}",
+            "description": "Platform-specific binary for petstore (${{ matrix.npm-platform-suffix }})",
+            "repository": {
+              "type": "git",
+              "url": "https://github.com/Postman-AdiBarHalevi/petstore-cli"
+            },
+            "os": ["${{ matrix.npm-os }}"],
+            "cpu": ["${{ matrix.npm-cpu }}"],
+            "main": "${BINARY_NAME}",
+            "files": ["${BINARY_NAME}"]
+          }
+          PKGJSON
+
+          cd "${PKG_DIR}"
+          # Publishes the package in the current directory unless this exact
+          # version is already on the registry, so re-running a release after a
+          # partial failure skips what already shipped instead of failing on it.
+          npm_publish_once() {
+            local name version log view_out view_status publish_status
+            name=$(node -p "require('./package.json').name")
+            version=$(node -p "require('./package.json').version")
+            log=$(mktemp)
+
+            view_status=0
+            view_out=$(npm view "${name}@${version}" version --registry "${NPM_REGISTRY_URL}" 2>"${log}") || view_status=$?
+            # npm <= 7 exits 0 with no output for a missing version; npm >= 8
+            # fails with E404. Any other failure (network, auth) must stop the
+            # job rather than be mistaken for "not published".
+            if [[ "${view_status}" -eq 0 && "${view_out}" == "${version}" ]]; then
+              echo "::notice::${name}@${version} is already published; skipping."
+              rm -f "${log}"
+              return 0
+            elif [[ "${view_status}" -eq 0 ]]; then
+              echo "${name}@${version} is not on the registry yet; publishing."
+            elif grep -Eq '^npm (ERR!|error) code E404' "${log}"; then
+              echo "${name}@${version} is not on the registry yet; publishing."
+            else
+              cat "${log}" >&2
+              echo "::error::Could not check whether ${name}@${version} is already published (npm view exited ${view_status})."
+              rm -f "${log}"
+              return 1
+            fi
+
+            publish_status=0
+            npm publish "$@" 2>&1 | tee "${log}" || publish_status=$?
+            if [[ "${publish_status}" -ne 0 ]] && grep -q 'EOTP' "${log}"; then
+              echo "::error::npm publish of ${name}@${version} requires a one-time password (EOTP). Use a granular npm access token with \"Bypass 2FA\" enabled, or configure npm trusted publishing (OIDC) for this package."
+            fi
+            rm -f "${log}"
+            return "${publish_status}"
+          }
+
+          # Pre-release detection. ANY SemVer pre-release (a "-" after the
+          # version core) must get a non-latest dist-tag: matching only
+          # -alpha/-beta let a v1.1.0-rc.1 or -next.1 tag fall through to a
+          # bare `npm publish`, which moves `latest` to a pre-release for
+          # every existing installer. The tag is the first dot-separated
+          # pre-release identifier, stripped to a safe slug, so -rc.1 -> rc
+          # and -next.1 -> next; an all-numeric or empty identifier falls
+          # back to "prerelease" because npm rejects a numeric dist-tag.
+          if [[ "${VERSION}" == *-* ]]; then
+            PRERELEASE="${VERSION#*-}"
+            TAG=$(echo "${PRERELEASE%%.*}" | tr -cd '[:alnum:]-')
+            if [[ -z "${TAG}" || "${TAG}" =~ ^[0-9]+$ ]]; then
+              TAG=prerelease
+            fi
+            echo "Publishing pre-release ${VERSION} with --tag ${TAG}"
+            npm_publish_once --access public --tag "${TAG}"
+          else
+            PKG_NAME=$(node -p "require('./package.json').name")
+            PKG_VERSION=$(node -p "require('./package.json').version")
+            CURRENT_LATEST=$(npm view "${PKG_NAME}" dist-tags.latest 2>/dev/null || echo "0.0.0")
+            if npx -y semver@7.8.1 "${PKG_VERSION}" -r "<${CURRENT_LATEST}" > /dev/null 2>&1; then
+              echo "Publishing ${PKG_VERSION} with --tag backport (current latest is ${CURRENT_LATEST})"
+              npm_publish_once --access public --tag backport
+            else
+              npm_publish_once --access public
+            fi
+          fi
+
+  launcher:
+    needs: [platform]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 'lts/Krypton'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Publish launcher package
+        env:
+          NPM_REGISTRY_URL: 'https://registry.npmjs.org'
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          PKG_DIR="npm-pkg/launcher"
+          mkdir -p "${PKG_DIR}"
+
+          BINARY_NAME="petstore"
+
+          # Build optionalDependencies map
+          OPTIONAL_DEPS=""
+          OPTIONAL_DEPS="${OPTIONAL_DEPS}\"@adi-postman-private/petstore-cli-test-linux-x64\": \"${VERSION}\","
+          OPTIONAL_DEPS="${OPTIONAL_DEPS}\"@adi-postman-private/petstore-cli-test-linux-arm64\": \"${VERSION}\","
+          OPTIONAL_DEPS="${OPTIONAL_DEPS}\"@adi-postman-private/petstore-cli-test-darwin-x64\": \"${VERSION}\","
+          OPTIONAL_DEPS="${OPTIONAL_DEPS}\"@adi-postman-private/petstore-cli-test-darwin-arm64\": \"${VERSION}\","
+          OPTIONAL_DEPS="${OPTIONAL_DEPS}\"@adi-postman-private/petstore-cli-test-win32-x64\": \"${VERSION}\""
+
+          cat > "${PKG_DIR}/package.json" <<PKGJSON
+          {
+            "name": "@adi-postman-private/petstore-cli-test",
+            "version": "${VERSION}",
+            "description": "CLI for petstore",
+            "homepage": "https://github.com/Postman-AdiBarHalevi/petstore-cli",
+            "repository": {
+              "type": "git",
+              "url": "https://github.com/Postman-AdiBarHalevi/petstore-cli"
+            },
+            "bin": {
+              "petstore": "bin/cli.js"
+            },
+            "optionalDependencies": {
+              ${OPTIONAL_DEPS}
+            },
+            "files": ["bin/"]
+          }
+          PKGJSON
+
+          # Write launcher script
+          mkdir -p "${PKG_DIR}/bin"
+          cat > "${PKG_DIR}/bin/cli.js" <<'LAUNCHER'
+          #!/usr/bin/env node
+          "use strict";
+          const { execFileSync } = require("child_process");
+          const path = require("path");
+          const os = require("os");
+
+          const PLATFORMS = {
+            "linux-x64": "@adi-postman-private/petstore-cli-test-linux-x64",
+            "linux-arm64": "@adi-postman-private/petstore-cli-test-linux-arm64",
+            "darwin-x64": "@adi-postman-private/petstore-cli-test-darwin-x64",
+            "darwin-arm64": "@adi-postman-private/petstore-cli-test-darwin-arm64",
+            "win32-x64": "@adi-postman-private/petstore-cli-test-win32-x64",
+          };
+
+          const platformKey = os.platform() + "-" + os.arch();
+          const pkg = PLATFORMS[platformKey];
+          if (!pkg) {
+            console.error("Unsupported platform: " + platformKey);
+            process.exit(1);
+          }
+
+          const binName = os.platform() === "win32" ? "petstore.exe" : "petstore";
+          let binPath;
+          try {
+            binPath = path.join(require.resolve(pkg + "/package.json"), "..", binName);
+          } catch (e) {
+            console.error("The platform package " + pkg + " is not installed. Reinstall without --omit=optional.");
+            process.exit(1);
+          }
+
+          try {
+            execFileSync(binPath, process.argv.slice(2), { stdio: "inherit" });
+          } catch (e) {
+            if (e && typeof e === "object") {
+              // Propagate the child's exit code; a signal death has no
+              // numeric status, so report it as 128+signum like a shell does.
+              if (typeof e.status === "number") {
+                process.exit(e.status);
+              }
+              if (typeof e.signal === "string") {
+                const SIGNUM = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGABRT: 6, SIGFPE: 8, SIGKILL: 9, SIGSEGV: 11, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15 };
+                process.exit(128 + (SIGNUM[e.signal] || 0));
+              }
+            }
+            throw e;
+          }
+          LAUNCHER
+
+          cd "${PKG_DIR}"
+          # Publishes the package in the current directory unless this exact
+          # version is already on the registry, so re-running a release after a
+          # partial failure skips what already shipped instead of failing on it.
+          npm_publish_once() {
+            local name version log view_out view_status publish_status
+            name=$(node -p "require('./package.json').name")
+            version=$(node -p "require('./package.json').version")
+            log=$(mktemp)
+
+            view_status=0
+            view_out=$(npm view "${name}@${version}" version --registry "${NPM_REGISTRY_URL}" 2>"${log}") || view_status=$?
+            # npm <= 7 exits 0 with no output for a missing version; npm >= 8
+            # fails with E404. Any other failure (network, auth) must stop the
+            # job rather than be mistaken for "not published".
+            if [[ "${view_status}" -eq 0 && "${view_out}" == "${version}" ]]; then
+              echo "::notice::${name}@${version} is already published; skipping."
+              rm -f "${log}"
+              return 0
+            elif [[ "${view_status}" -eq 0 ]]; then
+              echo "${name}@${version} is not on the registry yet; publishing."
+            elif grep -Eq '^npm (ERR!|error) code E404' "${log}"; then
+              echo "${name}@${version} is not on the registry yet; publishing."
+            else
+              cat "${log}" >&2
+              echo "::error::Could not check whether ${name}@${version} is already published (npm view exited ${view_status})."
+              rm -f "${log}"
+              return 1
+            fi
+
+            publish_status=0
+            npm publish "$@" 2>&1 | tee "${log}" || publish_status=$?
+            if [[ "${publish_status}" -ne 0 ]] && grep -q 'EOTP' "${log}"; then
+              echo "::error::npm publish of ${name}@${version} requires a one-time password (EOTP). Use a granular npm access token with \"Bypass 2FA\" enabled, or configure npm trusted publishing (OIDC) for this package."
+            fi
+            rm -f "${log}"
+            return "${publish_status}"
+          }
+
+          # Pre-release detection. ANY SemVer pre-release (a "-" after the
+          # version core) must get a non-latest dist-tag: matching only
+          # -alpha/-beta let a v1.1.0-rc.1 or -next.1 tag fall through to a
+          # bare `npm publish`, which moves `latest` to a pre-release for
+          # every existing installer. The tag is the first dot-separated
+          # pre-release identifier, stripped to a safe slug, so -rc.1 -> rc
+          # and -next.1 -> next; an all-numeric or empty identifier falls
+          # back to "prerelease" because npm rejects a numeric dist-tag.
+          if [[ "${VERSION}" == *-* ]]; then
+            PRERELEASE="${VERSION#*-}"
+            TAG=$(echo "${PRERELEASE%%.*}" | tr -cd '[:alnum:]-')
+            if [[ -z "${TAG}" || "${TAG}" =~ ^[0-9]+$ ]]; then
+              TAG=prerelease
+            fi
+            echo "Publishing pre-release ${VERSION} with --tag ${TAG}"
+            npm_publish_once --access public --tag "${TAG}"
+          else
+            PKG_NAME=$(node -p "require('./package.json').name")
+            PKG_VERSION=$(node -p "require('./package.json').version")
+            CURRENT_LATEST=$(npm view "${PKG_NAME}" dist-tags.latest 2>/dev/null || echo "0.0.0")
+            if npx -y semver@7.8.1 "${PKG_VERSION}" -r "<${CURRENT_LATEST}" > /dev/null 2>&1; then
+              echo "Publishing ${PKG_VERSION} with --tag backport (current latest is ${CURRENT_LATEST})"
+              npm_publish_once --access public --tag backport
+            else
+              npm_publish_once --access public
+            fi
+          fi
