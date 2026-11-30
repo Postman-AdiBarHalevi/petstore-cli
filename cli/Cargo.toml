@@ -1,0 +1,29 @@
+[package]
+name = "petstore"
+version = "0.1.0"
+edition = "2021"
+description = "Command line client for the petstore API"
+homepage = "https://github.com/Postman-AdiBarHalevi/petstore-cli"
+repository = "https://github.com/Postman-AdiBarHalevi/petstore-cli"
+
+[[bin]]
+name = "petstore"
+path = "src/main.rs"
+
+[dependencies]
+petstore-sdk = { path = "../petstore-sdk" }
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
+clap_mangen = "0.2"
+dotenvy = "0.15"
+jmespath = "0.5"
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+
+# The OS keyring, absent on musl: the secret service reaches D-Bus through libdbus, which a static binary cannot link
+# (a musl build keeps credentials in a file when the user opts in). `vendored` builds libdbus from source, so the build
+# needs no system library, and `crypto-rust` encrypts the session in pure Rust, so it needs no OpenSSL.
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }

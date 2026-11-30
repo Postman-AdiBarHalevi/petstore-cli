@@ -1,0 +1,49 @@
+name: CI
+
+# Builds and tests the repository, and checks that a release could be made from it. It runs on pull requests and on the
+# release branch, and release.yml calls it first, so that a version tag cannot release code that fails. The checks of the
+# release come first because they need no compile: a broken release setup fails on the pull request and not on the tag.
+on:
+  pull_request:
+  # Only the release branch (`output.publish.releaseBranch` of the sdk-config, `main` by default): any other branch is
+  # covered by its pull request, and a push there would start a second run.
+  push:
+    branches: ['main']
+  workflow_call:
+
+env:
+  RUSTFLAGS: '-A warnings'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: ''
+
+      - name: Install dist
+        # bash gives pipefail, which guards against the `curl` failing
+        shell: bash
+        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.31.0/cargo-dist-installer.sh | sh"
+
+      - name: Plan the release
+        run: dist plan
+
+      # The release builds with this profile, and a release that cannot find it fails after the plan has passed.
+      - name: Check the profile of the release
+        run: |
+          if ! grep -q '^\[profile\.dist\]' Cargo.toml; then
+            echo "::error::Cargo.toml has no [profile.dist], which the release builds with."
+            exit 1
+          fi
+
+      - name: Build
+        run: cargo build
+
+      - name: Test
+        run: cargo test

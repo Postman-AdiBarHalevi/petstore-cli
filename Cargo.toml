@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["cli", "petstore-sdk"]
+
+# A release build links the whole program at once, drops the symbols and optimizes for size, so the binary stays small:
+# the default speed setting copies shared code into every command, and a CLI waits on the network anyway.
+# A panic ends the program at once, as no code of the CLI catches one, which leaves out the tables that unwinding needs.
+# Cargo reads profiles from the workspace root only, so they live here and not in the CLI crate.
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "z"
+panic = "abort"
+
+# cargo-dist builds the release archives with `cargo build --profile dist`, which fails when the profile is not defined.
+[profile.dist]
+inherits = "release"
