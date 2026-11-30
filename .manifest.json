@@ -44,7 +44,27 @@
       "repository": "https://github.com/Postman-AdiBarHalevi/petstore-cli"
     },
     "output": {
-      "delivery": "zip",
+      "delivery": "github",
+      "github": {
+        "repository": "Postman-AdiBarHalevi/petstore-cli",
+        "branch": "main",
+        "mode": "push",
+        "verify": false,
+        "skipIfNoDiff": false,
+        "autoMerge": false
+      },
+      "distribution": {
+        "githubApp": {
+          "appIdSecretName": "APP_ID",
+          "privateKeySecretName": "APP_PRIVATE_KEY"
+        },
+        "homebrew": {
+          "tap": "Postman-AdiBarHalevi/petstore-cli-tap"
+        },
+        "scoop": {
+          "bucket": "Postman-AdiBarHalevi/petstore-cli-tap"
+        }
+      },
       "credentialResolution": "refs-only"
     },
     "docs": {},

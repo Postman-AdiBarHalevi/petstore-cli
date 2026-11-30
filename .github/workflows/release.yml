@@ -91,6 +91,58 @@ jobs:
     uses: ./.github/workflows/ci.yml
     secrets: inherit
 
+  preflight-distribution:
+    runs-on: 'ubuntu-22.04'
+    # `release.yml` also runs `dist plan` on pull_request, where secrets are
+    # unavailable to forks. Without this gate every contributor's PR would
+    # fail on a secret they cannot be given. Mirrors how `plan` derives its
+    # own `publishing` output.
+    if: ${{ !github.event.pull_request }}
+    steps:
+      - name: Verify the Homebrew tap / Scoop bucket App credentials
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          # Normalized through `:-` before anything reads them. `set -u` aborts
+          # on an *unset* variable, and this job exists to explain a missing
+          # secret — dying with "APP_ID: unbound variable" instead of the
+          # message below would defeat the whole point.
+          APP_ID="${APP_ID:-}"
+          PRIVATE_KEY="${PRIVATE_KEY:-}"
+
+          status=0
+
+          if [ -z "${APP_ID}" ]; then
+            echo "::error title=Missing secret::secrets.APP_ID is empty. Add it under Settings > Secrets and variables > Actions > Secrets. An Actions *variable* of the same name is not readable as secrets.APP_ID. The value is the App ID (or Client ID) shown on your GitHub App's settings page."
+            status=1
+          fi
+
+          if [ -z "${PRIVATE_KEY}" ]; then
+            echo "::error title=Missing secret::secrets.APP_PRIVATE_KEY is empty. Add it as an Actions secret containing the entire contents of the .pem file you downloaded when generating the App's private key."
+            status=1
+          else
+            case "${PRIVATE_KEY}" in
+              *"BEGIN"*"PRIVATE KEY"*) ;;
+              *)
+                echo "::error title=Malformed private key::secrets.APP_PRIVATE_KEY does not contain a PEM header. Paste the whole .pem file, including its BEGIN and END lines."
+                status=1
+                ;;
+            esac
+            if [ "$(printf '%s\n' "${PRIVATE_KEY}" | wc -l | tr -d ' ')" -lt 3 ]; then
+              echo "::error title=Malformed private key::secrets.APP_PRIVATE_KEY is a single line. The PEM must keep its line breaks - re-paste it from the file without collapsing it. This is the most common cause of 'secretOrPrivateKey must be an asymmetric key'."
+              status=1
+            fi
+          fi
+
+          if [ "${status}" -eq 0 ]; then
+            echo "Homebrew tap / Scoop bucket App credentials are present and well-formed."
+          fi
+          exit "${status}"
+
   # Build and packages all the platform-specific things
   build-local-artifacts:
     name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
@@ -338,10 +390,237 @@ jobs:
             gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
           fi
 
+  publish-homebrew-formula:
+    needs:
+      - plan
+      - host
+      - preflight-distribution
+    runs-on: 'ubuntu-22.04'
+    env:
+      PLAN: ${{ needs.plan.outputs.val }}
+      GITHUB_USER: 'github-actions[bot]'
+      GITHUB_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com'
+    if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
+    steps:
+      - name: Mint a tap token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: Postman-AdiBarHalevi
+          repositories: petstore-cli-tap
+      - uses: actions/checkout@v6
+        with:
+          repository: 'Postman-AdiBarHalevi/petstore-cli-tap'
+          token: ${{ steps.app-token.outputs.token }}
+          # Credentials must persist — the final step pushes the formula back.
+          persist-credentials: true
+          # So we have access to the formula
+          fetch-depth: 1
+      # So we have access to "dist"
+      - name: Install cached dist
+        uses: actions/download-artifact@v7
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/
+      - run: chmod +x ~/.cargo/bin/dist
+      - name: Fetch homebrew formulae
+        uses: actions/download-artifact@v7
+        with:
+          pattern: artifacts-*
+          path: Formula/
+          merge-multiple: true
+      # This is extra complex because you can make your Formula name not match your app name
+      # so we need to find the formula file based on the app name
+      - name: Commit formula files
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          git config --global user.name "${GITHUB_USER}"
+          git config --global user.email "${GITHUB_EMAIL}"
+
+          for release in $(echo "$PLAN" | jq --compact-output '.releases[] | select([.artifacts[] | endswith(".rb")] | any)'); do
+            name=$(echo "$release" | jq .app_name --raw-output)
+            version=$(echo "$release" | jq .app_version --raw-output)
+
+            # GitHub's ubuntu runner images no longer ship Homebrew, so
+            # cargo-dist's unconditional `brew --prefix` aborts this step
+            # under `bash -e` with exit 127 — before the formula is ever
+            # committed. `brew style` is only cosmetic reformatting of a
+            # file cargo-dist already renders validly, so skip it when brew
+            # is absent instead of failing the publish.
+            if command -v brew > /dev/null 2>&1; then
+              export PATH="$(brew --prefix)/bin:$PATH"
+              brew update
+              # We avoid reformatting user-provided data such as the app description and homepage.
+              for filename in $(echo "$release" | jq --compact-output --raw-output '.artifacts[] | select(endswith(".rb"))'); do
+                brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
+              done
+            else
+              echo "::notice::brew is not available on this runner; skipping the formula style pass."
+            fi
+
+            # Stage only this release's formula files, so a workspace with several apps commits each under its own name.
+            for filename in $(echo "$release" | jq --compact-output --raw-output '.artifacts[] | select(endswith(".rb"))'); do
+              git add "Formula/${filename}"
+            done
+            # Re-running a release must be a no-op rather than an
+            # empty-commit failure, matching the Scoop job.
+            if git diff --cached --quiet; then
+              echo "Formula for ${name} ${version} is already up to date; nothing to commit."
+            else
+              git commit -m "${name} ${version}"
+            fi
+          done
+
+          git push
+
+  publish-scoop:
+    needs:
+      - plan
+      - host
+      - preflight-distribution
+    runs-on: 'ubuntu-22.04'
+    # The same expression cargo-dist uses for its own publish jobs. A Scoop
+    # bucket has no prerelease channel — a manifest simply *is* the version
+    # `scoop install` hands out — so an RC must not become what every user
+    # installs. Deferring to cargo-dist's own semver determination instead of
+    # re-parsing the tag keeps both channels in agreement by construction.
+    if: ${{ !fromJson(needs.plan.outputs.val).announcement_is_prerelease || fromJson(needs.plan.outputs.val).publish_prereleases }}
+    steps:
+      - name: Resolve the Windows release archive
+        id: archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TAG="${GITHUB_REF_NAME}"
+          SUFFIX="-x86_64-pc-windows-msvc.zip"
+
+          # Resolved by target-triple suffix rather than full name: cargo-dist
+          # names archives after the cargo *package*, which the generator does
+          # not always control.
+          ASSET_NAME=""
+          for attempt in $(seq 1 6); do
+            ASSET_NAME=$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
+              --jq ".assets[].name | select(endswith(\"${SUFFIX}\"))" 2>/dev/null | head -n1 || true)
+            if [ -n "${ASSET_NAME}" ]; then
+              break
+            fi
+            echo "Release assets not listable yet (attempt ${attempt}/6); retrying..."
+            sleep 10
+          done
+
+          if [ -z "${ASSET_NAME}" ]; then
+            echo "::error::No asset ending in ${SUFFIX} on release ${TAG}. The host job already created the release, so this means the Windows archive was never built — check the build-local-artifacts leg for x86_64-pc-windows-msvc."
+            exit 1
+          fi
+
+          echo "asset-name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Download the archive and hash it
+        id: manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_NAME: ${{ steps.archive.outputs.asset-name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+            --pattern "${ASSET_NAME}" --dir "${RUNNER_TEMP}/scoop"
+          HASH=$(sha256sum "${RUNNER_TEMP}/scoop/${ASSET_NAME}" | cut -d' ' -f1)
+
+          # cargo-dist archive names carry no version, so the autoupdate URL
+          # is the release URL with the tag replaced by Scoop's $version
+          # placeholder. Preserve whether the tag is v-prefixed.
+          if [ "${TAG}" = "v${VERSION}" ]; then
+            TAG_TEMPLATE='v$version'
+          else
+            TAG_TEMPLATE='$version'
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "hash=${HASH}"
+            echo "url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET_NAME}"
+            echo "autoupdate-url=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG_TEMPLATE}/${ASSET_NAME}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Mint a bucket token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: Postman-AdiBarHalevi
+          repositories: petstore-cli-tap
+
+      - name: Check out the Scoop bucket
+        uses: actions/checkout@v6
+        with:
+          repository: 'Postman-AdiBarHalevi/petstore-cli-tap'
+          token: ${{ steps.app-token.outputs.token }}
+          path: scoop-bucket
+          # Credentials must persist — the next step pushes the manifest back.
+          persist-credentials: true
+          fetch-depth: 1
+
+      - name: Write and push the manifest
+        env:
+          VERSION: ${{ steps.manifest.outputs.version }}
+          URL: ${{ steps.manifest.outputs.url }}
+          HASH: ${{ steps.manifest.outputs.hash }}
+          AUTOUPDATE_URL: ${{ steps.manifest.outputs.autoupdate-url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p scoop-bucket/bucket
+          jq -n \
+            --arg version "${VERSION}" \
+            --arg description 'Command line client for the petstore API' \
+            --arg homepage 'https://github.com/Postman-AdiBarHalevi/petstore-cli' \
+            --arg url "${URL}" \
+            --arg hash "${HASH}" \
+            --arg bin 'petstore.exe' \
+            --arg autoupdate "${AUTOUPDATE_URL}" \
+            --arg checkver 'https://github.com/Postman-AdiBarHalevi/petstore-cli' \
+            '{
+              version: $version,
+              description: $description,
+              homepage: $homepage,
+              architecture: { "64bit": { url: $url, hash: $hash, bin: $bin } },
+              autoupdate: { architecture: { "64bit": { url: $autoupdate } } },
+              checkver: { github: $checkver }
+            }' > "scoop-bucket/bucket/petstore.json"
+
+          cd scoop-bucket
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "bucket/petstore.json"
+
+          # Re-running a release must be a no-op rather than an empty-commit
+          # failure — unlike npm, this channel is idempotent.
+          if git diff --cached --quiet; then
+            echo "bucket/petstore.json is already up to date; nothing to commit."
+          else
+            git commit -m "petstore ${VERSION}"
+            git push
+          fi
+
   announce:
     needs:
       - plan
       - host
+      - publish-homebrew-formula
+      - publish-scoop
     # use "always() && ..." to allow us to wait for all publish jobs while
     # still allowing individual publish jobs to skip themselves (for prereleases).
     # "host" however must run to completion, no skipping allowed!

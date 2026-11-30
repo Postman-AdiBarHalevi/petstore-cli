@@ -27,6 +27,19 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Postman-AdiBarHalevi/pe
 powershell -ExecutionPolicy ByPass -c "irm https://github.com/Postman-AdiBarHalevi/petstore-cli/releases/latest/download/petstore-installer.ps1 | iex"
 ```
 
+### Homebrew (macOS / Linux)
+
+```bash
+brew install Postman-AdiBarHalevi/petstore-cli-tap/petstore
+```
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add Postman-AdiBarHalevi https://github.com/Postman-AdiBarHalevi/petstore-cli-tap
+scoop install petstore
+```
+
 ### Build from source
 
 Install the [Rust toolchain](https://rustup.rs/), then:
