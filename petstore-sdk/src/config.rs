@@ -43,12 +43,28 @@ impl Default for OAuthTokenExchangeConfig {
     }
 }
 
+/// How the client the SDK builds reaches the API: through a proxy, and which roots it trusts besides the ones of the
+/// operating system.
+#[derive(Debug, Clone, Default)]
+pub struct TransportConfig {
+    /// An http or https proxy URL, which replaces the proxy variables of the environment.
+    pub proxy: Option<String>,
+    /// The hosts that go direct, past `proxy`, as a comma separated list in the form of `NO_PROXY`.
+    pub no_proxy: Option<String>,
+    /// The text of files of certificates in PEM form, trusted as well as the ones of the operating system.
+    pub extra_roots_pem: Vec<Vec<u8>>,
+    /// Do not check the certificate of the server. For debugging only.
+    pub accept_invalid_certificates: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     pub base_url: String,
     pub timeout: Duration,
     pub max_retries: u32,
     pub retry_observer: Option<crate::core::RetryObserver>,
+    pub response_observer: Option<crate::core::ResponseObserver>,
+    pub transport: TransportConfig,
     pub access_token: Option<String>,
     pub api_key: Option<String>,
     pub token: Option<String>,
@@ -74,6 +90,8 @@ impl Default for ClientConfig {
             timeout: Duration::from_secs(30),
             max_retries: 3,
             retry_observer: None,
+            response_observer: None,
+            transport: Default::default(),
             access_token: None,
             api_key: None,
             token: None,
@@ -84,7 +102,8 @@ impl Default for ClientConfig {
             custom_headers: Default::default(),
             oauth_token_endpoint: None,
             oauth_token_exchange: None,
-            user_agent: "postman-codegen/3.33.0 petstore-sdk/0.1.0 (rust)".to_string(),
+            user_agent: "postman-codegen/3.47.0 petstore-sdk/0.1.1 (rust)"
+                .to_string(),
             reqwest_client: None,
         }
     }
@@ -99,6 +118,8 @@ pub struct ClientConfigBuilder {
     timeout: Option<Duration>,
     max_retries: Option<u32>,
     retry_observer: Option<crate::core::RetryObserver>,
+    response_observer: Option<crate::core::ResponseObserver>,
+    transport: Option<TransportConfig>,
     access_token: Option<String>,
     api_key: Option<String>,
     token: Option<String>,
@@ -142,6 +163,16 @@ impl ClientConfigBuilder {
 
     pub fn retry_observer(mut self, retry_observer: crate::core::RetryObserver) -> Self {
         self.retry_observer = Some(retry_observer);
+        self
+    }
+
+    pub fn response_observer(mut self, response_observer: crate::core::ResponseObserver) -> Self {
+        self.response_observer = Some(response_observer);
+        self
+    }
+
+    pub fn transport(mut self, transport: TransportConfig) -> Self {
+        self.transport = Some(transport);
         self
     }
 
@@ -230,6 +261,8 @@ impl ClientConfigBuilder {
             timeout: self.timeout.unwrap_or(Duration::from_secs(30)),
             max_retries: self.max_retries.unwrap_or(3),
             retry_observer: self.retry_observer,
+            response_observer: self.response_observer,
+            transport: self.transport.unwrap_or_default(),
             access_token: self.access_token,
             api_key: self.api_key,
             token: self.token,
@@ -240,9 +273,9 @@ impl ClientConfigBuilder {
             custom_headers: self.custom_headers.unwrap_or_default(),
             oauth_token_endpoint: self.oauth_token_endpoint,
             oauth_token_exchange: self.oauth_token_exchange,
-            user_agent: self
-                .user_agent
-                .unwrap_or_else(|| "postman-codegen/3.33.0 petstore-sdk/0.1.0 (rust)".to_string()),
+            user_agent: self.user_agent.unwrap_or_else(|| {
+                "postman-codegen/3.47.0 petstore-sdk/0.1.1 (rust)".to_string()
+            }),
             reqwest_client: self.reqwest_client,
         })
     }

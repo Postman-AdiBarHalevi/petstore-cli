@@ -2,6 +2,7 @@
 //! answers it with an error, so nothing leaves the machine and no answer is printed or written. The request the SDK made
 //! of it is the request the command would have sent; its host is the one the user configured.
 
+use std::ffi::OsString;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{json, Value};
@@ -13,7 +14,7 @@ use petstore_sdk::ClientConfig;
 use crate::error::CliError;
 use crate::Output;
 
-const DRY_RUN_OPTION: &str = "--dry-run";
+pub const DRY_RUN_OPTION: &str = "--dry-run";
 const REDACTED: &str = "[REDACTED]";
 /// Where the token request of an OAuth credential goes. It is answered with a token, so that the command goes on to its own
 /// request.
@@ -62,11 +63,16 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether the arguments ask for a dry run.
+pub fn asked(args: impl IntoIterator<Item = OsString>) -> bool {
+    args.into_iter().any(|argument| argument == DRY_RUN_OPTION)
+}
+
 /// Keeps the requests of a dry run off every proxy, which would otherwise be sent them, with their credentials, in place
 /// of the catcher. It must run before the runtime starts: `set_var` is not safe once other threads run. Safe in edition 2021;
 /// edition 2024 needs an `unsafe` block here.
 pub fn without_proxies() {
-    if std::env::args_os().any(|argument| argument == DRY_RUN_OPTION) {
+    if asked(std::env::args_os()) {
         std::env::set_var("NO_PROXY", "127.0.0.1");
         std::env::set_var("no_proxy", "127.0.0.1");
     }

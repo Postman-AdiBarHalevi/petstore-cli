@@ -9,7 +9,9 @@ use crate::layout::Layout;
 const FIELDS: &[&str] = &["id", "petId", "quantity", "shipDate", "status", "complete"];
 
 #[derive(ClapArgs)]
-#[command(after_help = "Output fields:\n  id  petId  quantity  shipDate  status  complete")]
+#[command(
+    after_help = "Output fields:\n  id  petId  quantity  shipDate  status  complete\n\nDocs: http://swagger.io"
+)]
 pub struct Args {
     #[arg(
         long = "body",
@@ -18,6 +20,18 @@ pub struct Args {
         help = "JSON request body (use `-` to read from stdin)"
     )]
     body: Option<String>,
+    #[arg(long = "id", value_name = "INTEGER")]
+    id: Option<String>,
+    #[arg(long = "pet-id", value_name = "INTEGER")]
+    pet_id: Option<String>,
+    #[arg(long = "quantity", value_name = "INTEGER")]
+    quantity: Option<String>,
+    #[arg(long = "ship-date", value_name = "TEXT")]
+    ship_date: Option<String>,
+    #[arg(long = "status", value_name = "TEXT", value_parser = ["placed", "approved", "delivered"], help = "Order Status")]
+    status: Option<String>,
+    #[arg(long = "complete", value_name = "BOOL")]
+    complete: Option<String>,
     #[arg(
         long = "params",
         value_name = "JSON",
@@ -39,7 +53,50 @@ pub fn layout(args: &Args) -> Layout {
 
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     input::params_object(args.params.as_deref(), &[])?;
-    let body: Option<Order> = input::typed_json("body/--json", args.body, true, "{\"$ref\":\"#/$defs/m1\",\"$defs\":{\"m1\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"petId\":{\"type\":\"integer\"},\"quantity\":{\"type\":\"integer\"},\"shipDate\":{\"type\":\"string\"},\"status\":{\"enum\":[\"placed\",\"approved\",\"delivered\"]},\"complete\":{\"type\":\"boolean\"}}}}}")?;
+    let merged_body = input::merge_body(
+        "body/--json",
+        args.body,
+        true,
+        vec![
+            ("id", "integer", false, args.id.iter().cloned().collect()),
+            (
+                "petId",
+                "integer",
+                false,
+                args.pet_id.iter().cloned().collect(),
+            ),
+            (
+                "quantity",
+                "integer",
+                false,
+                args.quantity.iter().cloned().collect(),
+            ),
+            (
+                "shipDate",
+                "text",
+                false,
+                args.ship_date.iter().cloned().collect(),
+            ),
+            (
+                "status",
+                "text",
+                false,
+                args.status.iter().cloned().collect(),
+            ),
+            (
+                "complete",
+                "boolean",
+                false,
+                args.complete.iter().cloned().collect(),
+            ),
+        ],
+        &[],
+        false,
+        input::unmet(&[]),
+    )?;
+    let body: Option<Order> = input::typed_json("body/--json", merged_body, true, "{\"$ref\":\"#/$defs/m1\",\"$defs\":{\"m1\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"petId\":{\"type\":\"integer\"},\"quantity\":{\"type\":\"integer\"},\"shipDate\":{\"type\":\"string\"},\"status\":{\"enum\":[\"placed\",\"approved\",\"delivered\"]},\"complete\":{\"type\":\"boolean\"}}}}}")?;
+    crate::error::sending("POST");
     let response = client.store_place_order(body.as_ref()).await?;
+    crate::error::sent();
     Ok(crate::Output::Json(response))
 }

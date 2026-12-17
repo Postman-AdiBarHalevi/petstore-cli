@@ -19,7 +19,7 @@ const FIELDS: &[&str] = &[
 
 #[derive(ClapArgs)]
 #[command(
-    after_help = "Output fields:\n  id  name  category  category.id  category.name  photoUrls  tags  status"
+    after_help = "Output fields:\n  id  name  category  category.id  category.name  photoUrls  tags  status\n\nDocs: http://swagger.io"
 )]
 pub struct Args {
     #[arg(long = "tags", help = "Tags to filter by")]
@@ -46,13 +46,13 @@ pub fn layout(args: &Args) -> Layout {
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     let params = input::Params::parse(args.params.as_deref(), &["tags"])?;
     let request = FindPetsByTagsQueryRequest {
-        tags: input::list::<String>(
-            "tags",
-            params
-                .words("tags", args.tags)
-                .ok_or_else(|| input::missing_parameter("tags", "--tags"))?,
-        )?,
+        tags: params
+            .words("tags", args.tags)
+            .map(|words| input::list::<String>("tags", words))
+            .transpose()?,
     };
+    crate::error::sending("GET");
     let response = client.pet_find_pets_by_tags(&request).await?;
-    Ok(crate::Output::Json(response))
+    crate::error::sent();
+    Ok(crate::Output::Text(response))
 }

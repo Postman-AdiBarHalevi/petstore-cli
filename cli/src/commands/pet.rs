@@ -14,24 +14,24 @@ mod upload_file;
 
 #[derive(Subcommand)]
 pub enum Command {
-    #[command(name = "add", about = "Add a new pet to the store.")]
+    #[command(name = "add", about = "Add a new pet to the store")]
     Add(add::Args),
-    #[command(name = "update", about = "Update an existing pet.")]
+    #[command(name = "update", about = "Update an existing pet")]
     Update(update::Args),
-    #[command(name = "find-pets-by-status", about = "Finds Pets by status.")]
+    #[command(name = "find-pets-by-status", about = "Finds Pets by status")]
     FindPetsByStatus(find_pets_by_status::Args),
-    #[command(name = "find-pets-by-tags", about = "Finds Pets by tags.")]
+    #[command(name = "find-pets-by-tags", about = "Finds Pets by tags")]
     FindPetsByTags(find_pets_by_tags::Args),
-    #[command(name = "get-pet-by-id", about = "Find pet by ID.")]
+    #[command(name = "get-pet-by-id", about = "Find pet by ID")]
     GetPetById(get_pet_by_id::Args),
     #[command(
         name = "update-pet-with-form",
-        about = "Updates a pet in the store with form data."
+        about = "Updates a pet in the store with form data"
     )]
     UpdatePetWithForm(update_pet_with_form::Args),
-    #[command(name = "delete", about = "Deletes a pet.")]
+    #[command(name = "delete", about = "Deletes a pet")]
     Delete(delete::Args),
-    #[command(name = "upload-file", about = "Uploads an image.")]
+    #[command(name = "upload-file", about = "uploads an image")]
     UploadFile(upload_file::Args),
 }
 
@@ -75,6 +75,20 @@ impl Command {
             Self::UpdatePetWithForm(args) => update_pet_with_form::layout(args),
             Self::Delete(args) => delete::layout(args),
             Self::UploadFile(args) => upload_file::layout(args),
+        }
+    }
+
+    /// Whether the command sends one request and prints its response, which `--format http` shows.
+    pub fn sends_one_request(&self) -> bool {
+        match self {
+            Self::Add(_) => true,
+            Self::Update(_) => true,
+            Self::FindPetsByStatus(_) => true,
+            Self::FindPetsByTags(_) => true,
+            Self::GetPetById(_) => true,
+            Self::UpdatePetWithForm(_) => true,
+            Self::Delete(_) => true,
+            Self::UploadFile(_) => true,
         }
     }
 }

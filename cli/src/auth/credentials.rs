@@ -21,6 +21,10 @@ const FILE_NAME: &str = "credentials.json";
 pub trait CredentialStore {
     /// What the store is called in a message: `keyring` or `file`.
     fn label(&self) -> &'static str;
+    /// Where a message says a credential went: the label, and for the file the folder that holds it.
+    fn place(&self) -> String {
+        self.label().to_string()
+    }
     fn get(&self, account: &str) -> Result<Option<String>, CliError>;
     fn set(&self, account: &str, secret: &str) -> Result<(), CliError>;
     fn delete(&self, account: &str) -> Result<(), CliError>;
@@ -189,6 +193,13 @@ impl FileStore {
 impl CredentialStore for FileStore {
     fn label(&self) -> &'static str {
         "file"
+    }
+
+    fn place(&self) -> String {
+        format!(
+            "file ({})",
+            self.path.parent().unwrap_or(&self.path).display()
+        )
     }
 
     fn get(&self, account: &str) -> Result<Option<String>, CliError> {

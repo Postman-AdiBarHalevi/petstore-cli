@@ -5,6 +5,7 @@ use crate::input;
 use crate::layout::Layout;
 
 #[derive(ClapArgs)]
+#[command(after_help = "Docs: http://swagger.io")]
 pub struct Args {
     #[arg(
         long = "params",
@@ -21,6 +22,8 @@ pub fn layout(_args: &Args) -> Layout {
 
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     input::params_object(args.params.as_deref(), &[])?;
+    crate::error::sending("GET");
     let response = client.store_get_inventory().await?;
+    crate::error::sent();
     Ok(crate::Output::Json(response))
 }

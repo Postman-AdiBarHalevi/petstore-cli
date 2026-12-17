@@ -21,7 +21,7 @@ const STATUS_VALUES: &[&str] = &["available", "pending", "sold"];
 
 #[derive(ClapArgs)]
 #[command(
-    after_help = "Output fields:\n  id  name  category  category.id  category.name  photoUrls  tags  status"
+    after_help = "Output fields:\n  id  name  category  category.id  category.name  photoUrls  tags  status\n\nDocs: http://swagger.io"
 )]
 pub struct Args {
     #[arg(long = "status", value_parser = clap::builder::PossibleValuesParser::new(STATUS_VALUES.iter().copied()), help = "Status values that need to be considered for filter")]
@@ -48,16 +48,16 @@ pub fn layout(args: &Args) -> Layout {
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     let params = input::Params::parse(args.params.as_deref(), &["status"])?;
     let request = FindPetsByStatusQueryRequest {
-        status: input::variant(
+        status: input::choice(
             "status",
-            input::choice(
-                "status",
-                params.scalar("status", args.status)?,
-                STATUS_VALUES,
-            )?
-            .ok_or_else(|| input::missing_parameter("status", "--status"))?,
-        )?,
+            params.scalar("status", args.status)?,
+            STATUS_VALUES,
+        )?
+        .map(|word| input::variant("status", word))
+        .transpose()?,
     };
+    crate::error::sending("GET");
     let response = client.pet_find_pets_by_status(&request).await?;
-    Ok(crate::Output::Json(response))
+    crate::error::sent();
+    Ok(crate::Output::Text(response))
 }

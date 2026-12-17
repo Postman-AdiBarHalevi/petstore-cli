@@ -1,19 +1,26 @@
 //! What goes wrong in a run: the error of the SDK or of a flag, the JSON object printed for it, its exit code, and the
 //! `errors` command that lists the exit codes.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use serde_json::{json, Map, Value};
 
 use petstore_sdk::ApiError;
 
 use crate::printer::{colorize, sanitize, Format};
 
+#[derive(Clone)]
 pub enum CliError {
-    /// The API answered with an error status. `details` is what the body says besides the message.
+    /// The API answered with an error status. `details` is what the body says besides the message, and `body` is the body as
+    /// the server sent it, which `--format http` prints.
     Api {
         code: u16,
         message: String,
         reason: String,
         details: Option<Value>,
+        body: String,
     },
     /// A flag, the request body or the command line is not valid, so nothing was sent.
     Validation(String),
@@ -21,22 +28,32 @@ pub enum CliError {
     Auth(String),
     /// The request got no answer: the server is unreachable, or the connection broke.
     Network(String),
+    /// The request got no answer in time. It is a network error in everything but this: a hook may tell it from the others,
+    /// as a write that timed out may have been done.
+    Timeout(String),
+    /// The person stopped the run, for example by declining a confirmation. A custom command returns it, and a hook for the
+    /// errors may write it its own way (`kind` is `cancelled`). A signal is not an error: see `Hooks::on_signal`.
+    #[allow(dead_code)]
+    Cancelled(String),
     Other(String),
 }
 
 impl CliError {
-    const EXIT_CODE_API: i32 = 1;
-    const EXIT_CODE_AUTH: i32 = 2;
+    pub const EXIT_CODE_API: i32 = 1;
+    pub const EXIT_CODE_AUTH: i32 = 2;
     pub const EXIT_CODE_VALIDATION: i32 = 3;
-    const EXIT_CODE_DISCOVERY: i32 = 4;
-    const EXIT_CODE_OTHER: i32 = 5;
+    /// Kept for the parity with the table of Fern's CLI, which the scripts of its users know: this CLI never exits with it.
+    pub const EXIT_CODE_DISCOVERY: i32 = 4;
+    pub const EXIT_CODE_OTHER: i32 = 5;
+    pub const EXIT_CODE_NETWORK: i32 = 5;
 
-    fn api(code: u16, message: impl Into<String>, reason: impl Into<String>) -> Self {
+    fn api(code: u16, message: impl Into<String>, reason: impl Into<String>, body: &str) -> Self {
         Self::Api {
             code,
             message: message.into(),
             reason: reason.into(),
             details: None,
+            body: body.to_string(),
         }
     }
 
@@ -49,7 +66,9 @@ impl CliError {
             Self::Api { .. } => Self::EXIT_CODE_API,
             Self::Auth(_) => Self::EXIT_CODE_AUTH,
             Self::Validation(_) => Self::EXIT_CODE_VALIDATION,
-            Self::Network(_) | Self::Other(_) => Self::EXIT_CODE_OTHER,
+            Self::Network(_) | Self::Timeout(_) => Self::EXIT_CODE_NETWORK,
+            Self::Other(_) => Self::EXIT_CODE_OTHER,
+            Self::Cancelled(_) => Self::EXIT_CODE_OTHER,
         }
     }
 
@@ -59,7 +78,8 @@ impl CliError {
             Self::Api { .. } => "api",
             Self::Validation(_) => "validation",
             Self::Auth(_) => "auth",
-            Self::Network(_) => "network",
+            Self::Network(_) | Self::Timeout(_) => "network",
+            Self::Cancelled(_) => "cancelled",
             Self::Other(_) => "other",
         }
     }
@@ -69,8 +89,8 @@ impl CliError {
     fn retryable(&self) -> bool {
         match self {
             Self::Api { code, .. } => matches!(code, 408 | 429 | 500..=599),
-            Self::Network(_) => true,
-            Self::Validation(_) | Self::Auth(_) | Self::Other(_) => false,
+            Self::Network(_) | Self::Timeout(_) => true,
+            Self::Validation(_) | Self::Auth(_) | Self::Cancelled(_) | Self::Other(_) => false,
         }
     }
 
@@ -83,6 +103,7 @@ impl CliError {
                 message,
                 reason,
                 details,
+                ..
             } => {
                 let mut error = json!({ "code": code, "message": message, "reason": reason });
                 if let Some(details) = details {
@@ -109,7 +130,10 @@ impl CliError {
             Self::Auth(message) => {
                 json!({ "code": 401, "message": message, "reason": "authError" })
             }
-            Self::Network(message) => json!({ "message": message, "reason": "networkError" }),
+            Self::Network(message) | Self::Timeout(message) => {
+                json!({ "message": message, "reason": "networkError" })
+            }
+            Self::Cancelled(message) => json!({ "message": message, "reason": "cancelled" }),
             Self::Other(message) => {
                 json!({ "code": 500, "message": message, "reason": "internalError" })
             }
@@ -125,7 +149,8 @@ impl CliError {
             Self::Api { .. } => ("error[api]:", "31"),
             Self::Validation(_) => ("error[validation]:", "33"),
             Self::Auth(_) => ("error[auth]:", "31"),
-            Self::Network(_) => ("error[network]:", "31"),
+            Self::Network(_) | Self::Timeout(_) => ("error[network]:", "31"),
+            Self::Cancelled(_) => ("cancelled:", "33"),
             Self::Other(_) => ("error:", "31"),
         };
         let error = &self.to_json()["error"];
@@ -151,6 +176,193 @@ impl CliError {
     }
 }
 
+/// What the CLI knows about an error, for a hook that writes the error its own way: the same facts as the JSON object printed
+/// by default, and the exit code.
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct ErrorReport {
+    /// What went wrong, in a word that stays the same: `api`, `validation`, `auth`, `network`, `cancelled` or `other`.
+    pub kind: &'static str,
+    pub message: String,
+    /// The HTTP status of the answer, unset when the request got none: only an error of the API has one.
+    pub status: Option<u16>,
+    /// What the service calls the error, or the CLI's own word for it.
+    pub reason: String,
+    /// The flags a command lacks, when it lacks required ones.
+    pub missing: Vec<String>,
+    pub help: Option<String>,
+    pub usage: Option<String>,
+    /// What the body of an API error says besides its message.
+    pub details: Option<Value>,
+    pub retryable: bool,
+    /// The request got no answer in time.
+    pub timed_out: bool,
+    /// The HTTP method of the request of the command, such as `POST`, while the command sends it and reads its response, which
+    /// for a stream or a download lasts until the run ends. Unset for an error of anything else: a flag, a custom command, or a
+    /// request that a hook sent after the response was read.
+    pub method: Option<String>,
+    pub exit_code: i32,
+}
+
+/// How a hook writes an error. A part left unset stays as the CLI writes it.
+#[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
+pub struct Formatted {
+    /// The object printed on standard error when the format is not a table.
+    pub json: Option<Value>,
+    /// The text printed on standard error for a person, with `--format table`.
+    pub human: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
+pub type ErrorFormat = Rc<dyn Fn(&ErrorReport) -> Option<Formatted>>;
+
+thread_local! {
+    static FORMAT: RefCell<Option<ErrorFormat>> = const { RefCell::new(None) };
+}
+
+/// The method of the request that is being sent or read. Any thread may read it: a hook for a signal runs on another thread
+/// than the command.
+struct Request(Mutex<Option<&'static str>>);
+
+impl Request {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<&'static str>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+static REQUEST: Request = Request::new();
+
+/// Notes the HTTP method of the request a command is about to send, for the `method` of an `ErrorReport` and of a
+/// `SignalReport`.
+pub fn sending(method: &'static str) {
+    *REQUEST.slot() = Some(method);
+}
+
+/// Forgets the method once the response of the command is read, so that a request a hook sends afterwards does not report it.
+/// A stream or a download is read after the command returns, so it keeps the method until the run ends.
+pub fn sent() {
+    *REQUEST.slot() = None;
+}
+
+/// The method of the request that is on its way or whose response is being read, if there is one.
+pub fn in_flight() -> Option<&'static str> {
+    *REQUEST.slot()
+}
+
+/// A signal of the terminal or of the system that a hook may answer (`Hooks::on_signal`). Nobody can catch `kill -9`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Signal {
+    /// Ctrl+C, on every system.
+    Interrupt,
+    /// `kill`, a container that stops, a CI job that is cancelled. Only on Unix.
+    Terminate,
+    /// The terminal window closes, or an SSH session drops. Only on Unix.
+    Hangup,
+    /// Ctrl+\. Only on Unix.
+    Quit,
+}
+
+impl Signal {
+    /// The number a shell adds to 128 for a program that the signal ended.
+    pub fn number(self) -> i32 {
+        match self {
+            Self::Hangup => 1,
+            Self::Interrupt => 2,
+            Self::Quit => 3,
+            Self::Terminate => 15,
+        }
+    }
+}
+
+/// What a hook for a signal knows when the signal arrives.
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct SignalReport {
+    pub signal: Signal,
+    /// The HTTP method of the request that is on its way or whose response is being read, such as `POST`. Unset when the
+    /// signal came before any request went out, or after the response was read, and while a custom command or a hook sends a
+    /// request without calling `error::sending` and `error::sent`.
+    pub method: Option<String>,
+}
+
+/// How a hook ends the run for a signal.
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct Ended {
+    /// The object printed on standard error when the format is not a table.
+    pub json: Option<Value>,
+    /// The text printed on standard error for a person, with `--format table`.
+    pub human: Option<String>,
+    pub exit_code: i32,
+}
+
+/// A hook for a signal. It runs on a thread of its own, while the command may be waiting for a key, so it is a plain function
+/// and not a closure that holds state. It answers `None` to end the run as a signal does without the CLI: with
+/// 128 plus the number of the signal, and nothing printed.
+pub type SignalHook = fn(&SignalReport) -> Option<Ended>;
+
+/// What `ended` prints on standard error in `format`, if anything.
+pub fn ended_text(ended: &Ended, format: Format) -> Option<String> {
+    match format {
+        Format::Table => ended.human.clone(),
+        _ => ended.json.as_ref().map(Value::to_string),
+    }
+}
+
+/// Makes `format` the hook that writes the errors of the run. The run is on one thread, which is the one that prints.
+#[allow(dead_code)]
+pub fn set_format(format: Option<ErrorFormat>) {
+    FORMAT.with(|slot| *slot.borrow_mut() = format);
+}
+
+impl CliError {
+    /// The facts of the error for a hook.
+    #[allow(dead_code)]
+    pub fn report(&self) -> ErrorReport {
+        let error = &self.to_json()["error"];
+        let text = |key: &str| error[key].as_str().map(str::to_string);
+        ErrorReport {
+            kind: self.kind(),
+            message: text("message").unwrap_or_default(),
+            status: match self {
+                Self::Api { code, .. } => Some(*code),
+                _ => None,
+            },
+            reason: text("reason").unwrap_or_default(),
+            missing: error["missing"]
+                .as_array()
+                .map(|flags| {
+                    flags
+                        .iter()
+                        .filter_map(|flag| flag.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            help: text("help"),
+            usage: text("usage"),
+            details: error.get("details").cloned(),
+            retryable: self.retryable(),
+            timed_out: matches!(self, Self::Timeout(_)),
+            method: in_flight().map(str::to_string),
+            exit_code: self.exit_code(),
+        }
+    }
+
+    /// How the hook writes the error, or nothing set when there is no hook or it leaves the error alone.
+    pub fn formatted(&self) -> Formatted {
+        FORMAT
+            .with(|slot| slot.borrow().clone())
+            .and_then(|format| format(&self.report()))
+            .unwrap_or_default()
+    }
+}
+
 impl From<ApiError> for CliError {
     fn from(error: ApiError) -> Self {
         match error {
@@ -159,7 +371,12 @@ impl From<ApiError> for CliError {
                 let chain = error_chain(&error);
                 // The label of a person's line and the `kind` of the object already say it is the network.
                 let chain = chain.strip_prefix("Network error: ").unwrap_or(&chain);
-                Self::Network(without_secrets(chain))
+                let message = with_certificate_hint(without_secrets(chain));
+                match &error {
+                    ApiError::StreamTimeout => Self::Timeout(message),
+                    ApiError::Network(source) if source.is_timeout() => Self::Timeout(message),
+                    _ => Self::Network(message),
+                }
             }
             other => Self::Other(without_secrets(&other.to_string())),
         }
@@ -174,7 +391,7 @@ impl From<serde_json::Error> for CliError {
 
 /// The text with the query, the fragment and the credentials of each URL left out: a key may travel in any of them, and
 /// an error message is copied into logs and chats.
-fn without_secrets(text: &str) -> String {
+pub(crate) fn without_secrets(text: &str) -> String {
     let mut clean = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("://") {
@@ -198,8 +415,16 @@ fn without_secrets(text: &str) -> String {
     clean
 }
 
+/// The message, told what to do when the certificate of the server is refused. The words of the refusal differ by system.
+pub(crate) fn with_certificate_hint(message: String) -> String {
+    if message.contains("invalid peer certificate") {
+        return format!("{message} (if the certificate comes from your company, set PETSTORE_CA_BUNDLE to a PEM file with the certificate that signed it)");
+    }
+    message
+}
+
 /// The error and its sources, joined: the reason a connection failed sits a few levels below the first line.
-fn error_chain(error: &dyn std::error::Error) -> String {
+pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
     let mut parts = vec![error.to_string()];
     let mut source = error.source();
     while let Some(cause) = source {
@@ -239,7 +464,7 @@ fn api_error_from_body(status: u16, body: &str) -> CliError {
     };
     if let Value::String(text) = &parsed {
         if !text.trim().is_empty() {
-            return CliError::api(status, text.trim(), http_status_reason(status));
+            return CliError::api(status, text.trim(), http_status_reason(status), body);
         }
     }
     // The fields sit one level down under `error` or `detail`, or in the first entry of a list of problems.
@@ -275,6 +500,7 @@ fn api_error_from_body(status: u16, body: &str) -> CliError {
         message,
         reason,
         details,
+        body: body.to_string(),
     }
 }
 
@@ -283,7 +509,7 @@ fn non_json_api_error(status: u16, body: &str) -> CliError {
     let reason = http_status_reason(status);
     let text = body.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
-        return CliError::api(status, format!("HTTP {status} {reason}"), reason);
+        return CliError::api(status, format!("HTTP {status} {reason}"), reason, body);
     }
     if text.starts_with('<') || text.len() > MAX_MESSAGE_BYTES {
         return CliError::Api {
@@ -294,9 +520,10 @@ fn non_json_api_error(status: u16, body: &str) -> CliError {
             ),
             reason: reason.to_string(),
             details: Some(json!({ "body": truncate(&text, MAX_MESSAGE_BYTES) })),
+            body: body.to_string(),
         };
     }
-    CliError::api(status, text, reason)
+    CliError::api(status, text, reason, body)
 }
 
 const MAX_MESSAGE_BYTES: usize = 500;
@@ -563,6 +790,15 @@ fn missing_parameter_flag(text: &str) -> Option<String> {
     )
 }
 
+/// The flags that `input::missing_parameters` names in "missing required parameters: --a, --b", or the one that
+/// `input::missing_parameter` names.
+fn missing_flags(text: &str) -> Vec<String> {
+    match text.trim().strip_prefix("missing required parameters: ") {
+        Some(list) => list.split(", ").map(str::to_string).collect(),
+        None => missing_parameter_flag(text).into_iter().collect(),
+    }
+}
+
 /// The text of a clap error, split into the message, the tips and the usage line.
 struct UsageText {
     message: String,
@@ -579,7 +815,7 @@ impl UsageText {
             || trimmed.starts_with("Usage:")
             || text.contains("\nUsage:");
         if !from_clap {
-            let missing = missing_parameter_flag(text).into_iter().collect();
+            let missing = missing_flags(text);
             return Self {
                 message: text.trim().to_string(),
                 help: None,
@@ -631,8 +867,7 @@ impl UsageText {
     }
 }
 
-/// Every exit code but 0, with its category and what it means. Code 4 is kept for the parity with the table of Fern's
-/// CLI, which the scripts of its users know: this CLI never exits with it.
+/// Every exit code but 0, with its category and what it means.
 const EXIT_CODES: [(i32, &str, &str); 5] = [
     (
         CliError::EXIT_CODE_API,

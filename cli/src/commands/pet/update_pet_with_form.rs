@@ -6,21 +6,8 @@ use crate::error::CliError;
 use crate::input;
 use crate::layout::Layout;
 
-const FIELDS: &[&str] = &[
-    "id",
-    "name",
-    "category",
-    "category.id",
-    "category.name",
-    "photoUrls",
-    "tags",
-    "status",
-];
-
 #[derive(ClapArgs)]
-#[command(
-    after_help = "Output fields:\n  id  name  category  category.id  category.name  photoUrls  tags  status"
-)]
+#[command(after_help = "Docs: http://swagger.io")]
 pub struct Args {
     #[arg(long = "pet-id", help = "ID of pet that needs to be updated")]
     pet_id: Option<i64>,
@@ -34,21 +21,16 @@ pub struct Args {
         help = "Additional parameters as JSON (overrides individual flags)"
     )]
     params: Option<String>,
-    #[arg(long = "properties", value_name = "FIELDS", value_delimiter = ',', value_parser = clap::builder::PossibleValuesParser::new(FIELDS.iter().copied()), hide_possible_values = true, help = "Fields to print, comma-separated (see the output fields)")]
-    properties: Vec<String>,
 }
 
 /// What the command tells the printer about its result.
-pub fn layout(args: &Args) -> Layout {
-    Layout {
-        fields: FIELDS,
-        properties: args.properties.clone(),
-        ..Layout::default()
-    }
+pub fn layout(_args: &Args) -> Layout {
+    Layout::default()
 }
 
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     let params = input::Params::parse(args.params.as_deref(), &["petId", "name", "status"])?;
+    input::require(&[("--pet-id", params.has("petId") || args.pet_id.is_some())])?;
     let pet_id = params
         .scalar("petId", args.pet_id)?
         .ok_or_else(|| input::missing_parameter("petId", "--pet-id"))?;
@@ -56,6 +38,8 @@ pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, 
         name: params.scalar("name", args.name)?,
         status: params.scalar("status", args.status)?,
     };
+    crate::error::sending("POST");
     let response = client.pet_update_pet_with_form(pet_id, &request).await?;
+    crate::error::sent();
     Ok(crate::Output::Json(response))
 }

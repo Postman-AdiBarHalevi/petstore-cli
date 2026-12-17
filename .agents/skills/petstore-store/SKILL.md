@@ -12,7 +12,7 @@ description: 'Commands of `petstore store`: get-inventory, place-order, get-orde
 - `GET /store/inventory` → `petstore store get-inventory` — Returns pet inventories by status. Auth: api-key.
 - `POST /store/order` → `petstore store place-order` — Place an order for a pet.
 - `GET /store/order/{orderId}` → `petstore store get-order-by-id` — Find purchase order by ID. Needs `--order-id`.
-- `DELETE /store/order/{orderId}` → `petstore store delete-order` — Delete purchase order by identifier. Needs `--order-id`.
+- `DELETE /store/order/{orderId}` → `petstore store delete-order` — Delete purchase order by ID. Needs `--order-id`.
 
 ## Discovering commands
 

@@ -30,7 +30,7 @@ impl PetClient {
         }
     }
 
-    /// Add a new pet to the store.
+    /// Add a new pet to the store
     ///
     /// # Arguments
     ///
@@ -44,7 +44,7 @@ impl PetClient {
         &self,
         body: &serde_json::Value,
         options: Option<RequestOptions>,
-    ) -> Result<Pet, crate::error::ApiError> {
+    ) -> Result<String, crate::error::ApiError> {
         let url = "/pet";
 
         let mut request = self.http_client.post(url);
@@ -84,21 +84,13 @@ impl PetClient {
             ));
         }
 
-        let status = response.status().as_u16();
-        let result: Pet =
-            response
-                .json()
-                .await
-                .map_err(|err| crate::error::ApiError::DecodeError {
-                    status,
-                    message: format!("{err}"),
-                })?;
+        let result = response.text().await?;
         Ok(result)
     }
 
-    /// Update an existing pet.
+    /// Update an existing pet
     ///
-    /// Update an existing pet by Id.
+    /// Update an existing pet by Id
     ///
     /// # Arguments
     ///
@@ -112,7 +104,7 @@ impl PetClient {
         &self,
         body: &serde_json::Value,
         options: Option<RequestOptions>,
-    ) -> Result<Pet, crate::error::ApiError> {
+    ) -> Result<String, crate::error::ApiError> {
         let url = "/pet";
 
         let mut request = self.http_client.put(url);
@@ -152,21 +144,13 @@ impl PetClient {
             ));
         }
 
-        let status = response.status().as_u16();
-        let result: Pet =
-            response
-                .json()
-                .await
-                .map_err(|err| crate::error::ApiError::DecodeError {
-                    status,
-                    message: format!("{err}"),
-                })?;
+        let result = response.text().await?;
         Ok(result)
     }
 
-    /// Finds Pets by status.
+    /// Finds Pets by status
     ///
-    /// Multiple status values can be provided with comma separated strings.
+    /// Multiple status values can be provided with comma separated strings
     ///
     /// # Arguments
     ///
@@ -180,53 +164,13 @@ impl PetClient {
         &self,
         request: &FindPetsByStatusQueryRequest,
         options: Option<RequestOptions>,
-    ) -> Result<Vec<Pet>, crate::error::ApiError> {
+    ) -> Result<String, crate::error::ApiError> {
         let status = request.status.clone();
         let url = "/pet/findByStatus";
 
         let mut request = self.http_client.get(url);
-        request = request.query(&[("status", &status.to_string())]);
-        request = crate::core::HttpClient::apply_options(request, options.as_ref());
-        let config = self.config.get_pet_config();
-        let config = match &options {
-            Some(opts) if opts.token.is_some() || opts.api_key.is_some() => {
-                let mut overridden = config.clone();
-                if let Some(token) = &opts.token {
-                    overridden.access_token = Some(token.clone());
-                }
-                overridden
-            }
-            _ => config,
-        };
-        request = crate::core::HttpClient::apply_custom_headers(request, &config);
-        request = crate::core::auth::apply_auth(&config, request, true, false);
-
-        self.http_client.send_json(request, options.as_ref()).await
-    }
-
-    /// Finds Pets by tags.
-    ///
-    /// Multiple tags can be provided with comma separated strings. Use tag1, tag2, tag3 for testing.
-    ///
-    /// # Arguments
-    ///
-    /// * `request` - Query parameters for this request
-    /// * `options` - Per-call overrides
-    ///
-    /// # Returns
-    ///
-    /// successful operation
-    pub async fn find_pets_by_tags(
-        &self,
-        request: &FindPetsByTagsQueryRequest,
-        options: Option<RequestOptions>,
-    ) -> Result<Vec<Pet>, crate::error::ApiError> {
-        let tags = request.tags.clone();
-        let url = "/pet/findByTags";
-
-        let mut request = self.http_client.get(url);
-        for item in &tags {
-            request = request.query(&[("tags", &item.to_string())]);
+        if let Some(val) = &status {
+            request = request.query(&[("status", &val.to_string())]);
         }
         request = crate::core::HttpClient::apply_options(request, options.as_ref());
         let config = self.config.get_pet_config();
@@ -243,12 +187,86 @@ impl PetClient {
         request = crate::core::HttpClient::apply_custom_headers(request, &config);
         request = crate::core::auth::apply_auth(&config, request, true, false);
 
-        self.http_client.send_json(request, options.as_ref()).await
+        let response = self
+            .http_client
+            .send_with_retry(request, options.as_ref())
+            .await?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(crate::error::ApiError::from_response(
+                status,
+                Some(body.as_str()),
+            ));
+        }
+
+        let result = response.text().await?;
+        Ok(result)
     }
 
-    /// Find pet by ID.
+    /// Finds Pets by tags
     ///
-    /// Returns a single pet.
+    /// Multiple tags can be provided with comma separated strings. Use tag1, tag2, tag3 for testing.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - Query parameters for this request
+    /// * `options` - Per-call overrides
+    ///
+    /// # Returns
+    ///
+    /// successful operation
+    pub async fn find_pets_by_tags(
+        &self,
+        request: &FindPetsByTagsQueryRequest,
+        options: Option<RequestOptions>,
+    ) -> Result<String, crate::error::ApiError> {
+        let tags = request.tags.clone();
+        let url = "/pet/findByTags";
+
+        let mut request = self.http_client.get(url);
+        if let Some(val) = &tags {
+            for item in val.iter() {
+                request = request.query(&[("tags", &item.to_string())]);
+            }
+        }
+        request = crate::core::HttpClient::apply_options(request, options.as_ref());
+        let config = self.config.get_pet_config();
+        let config = match &options {
+            Some(opts) if opts.token.is_some() || opts.api_key.is_some() => {
+                let mut overridden = config.clone();
+                if let Some(token) = &opts.token {
+                    overridden.access_token = Some(token.clone());
+                }
+                overridden
+            }
+            _ => config,
+        };
+        request = crate::core::HttpClient::apply_custom_headers(request, &config);
+        request = crate::core::auth::apply_auth(&config, request, true, false);
+
+        let response = self
+            .http_client
+            .send_with_retry(request, options.as_ref())
+            .await?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(crate::error::ApiError::from_response(
+                status,
+                Some(body.as_str()),
+            ));
+        }
+
+        let result = response.text().await?;
+        Ok(result)
+    }
+
+    /// Find pet by ID
+    ///
+    /// Returns a single pet
     ///
     /// # Arguments
     ///
@@ -262,7 +280,7 @@ impl PetClient {
         &self,
         pet_id: i64,
         options: Option<RequestOptions>,
-    ) -> Result<Pet, crate::error::ApiError> {
+    ) -> Result<String, crate::error::ApiError> {
         let url = format!("/pet/{}", pet_id);
 
         let mut request = self.http_client.get(url);
@@ -298,21 +316,11 @@ impl PetClient {
             ));
         }
 
-        let status = response.status().as_u16();
-        let result: Pet =
-            response
-                .json()
-                .await
-                .map_err(|err| crate::error::ApiError::DecodeError {
-                    status,
-                    message: format!("{err}"),
-                })?;
+        let result = response.text().await?;
         Ok(result)
     }
 
-    /// Updates a pet in the store with form data.
-    ///
-    /// Updates a pet resource based on the form data.
+    /// Updates a pet in the store with form data
     ///
     /// # Arguments
     ///
@@ -322,13 +330,13 @@ impl PetClient {
     ///
     /// # Returns
     ///
-    /// successful operation
+    /// No content is returned by this endpoint.
     pub async fn update_pet_with_form(
         &self,
         pet_id: i64,
         request: &UpdatePetWithFormQueryRequest,
         options: Option<RequestOptions>,
-    ) -> Result<Pet, crate::error::ApiError> {
+    ) -> Result<(), crate::error::ApiError> {
         let name = request.name.clone();
         let status = request.status.clone();
         let url = format!("/pet/{}", pet_id);
@@ -369,21 +377,11 @@ impl PetClient {
             ));
         }
 
-        let status = response.status().as_u16();
-        let result: Pet =
-            response
-                .json()
-                .await
-                .map_err(|err| crate::error::ApiError::DecodeError {
-                    status,
-                    message: format!("{err}"),
-                })?;
-        Ok(result)
+        let _ = response;
+        Ok(())
     }
 
-    /// Deletes a pet.
-    ///
-    /// Delete a pet.
+    /// Deletes a pet
     ///
     /// # Arguments
     ///
@@ -393,7 +391,7 @@ impl PetClient {
     ///
     /// # Returns
     ///
-    /// Pet deleted
+    /// No content is returned by this endpoint.
     pub async fn delete_pet(
         &self,
         pet_id: i64,
@@ -439,9 +437,7 @@ impl PetClient {
         Ok(())
     }
 
-    /// Uploads an image.
-    ///
-    /// Upload image of the pet.
+    /// uploads an image
     ///
     /// # Arguments
     ///

@@ -17,7 +17,7 @@ const FIELDS: &[&str] = &[
 
 #[derive(ClapArgs)]
 #[command(
-    after_help = "Output fields:\n  id  username  firstName  lastName  email  password  phone  userStatus"
+    after_help = "Output fields:\n  id  username  firstName  lastName  email  password  phone  userStatus\n\nDocs: http://swagger.io"
 )]
 pub struct Args {
     #[arg(long = "username", help = "The name that needs to be fetched.")]
@@ -43,12 +43,18 @@ pub fn layout(args: &Args) -> Layout {
 
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     let params = input::Params::parse(args.params.as_deref(), &["username"])?;
+    input::require(&[(
+        "--username",
+        params.has("username") || args.username.is_some(),
+    )])?;
     let username = input::path_segment(
         "username",
         &params
             .scalar("username", args.username)?
             .ok_or_else(|| input::missing_parameter("username", "--username"))?,
     )?;
+    crate::error::sending("GET");
     let response = client.user_get_user_by_name(&username).await?;
-    Ok(crate::Output::Json(response))
+    crate::error::sent();
+    Ok(crate::Output::Text(response))
 }

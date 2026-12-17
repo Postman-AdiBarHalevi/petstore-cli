@@ -30,7 +30,7 @@ impl UserClient {
         }
     }
 
-    /// Create user.
+    /// Create user
     ///
     /// This can only be done by the logged in user.
     ///
@@ -41,12 +41,12 @@ impl UserClient {
     ///
     /// # Returns
     ///
-    /// successful operation
+    /// No content is returned by this endpoint.
     pub async fn create_user(
         &self,
         body: Option<&serde_json::Value>,
         options: Option<RequestOptions>,
-    ) -> Result<User, crate::error::ApiError> {
+    ) -> Result<(), crate::error::ApiError> {
         let url = "/user";
 
         let mut request = self.http_client.post(url);
@@ -60,10 +60,25 @@ impl UserClient {
         let config = self.config.get_user_config();
         request = crate::core::HttpClient::apply_custom_headers(request, &config);
 
-        self.http_client.send_json(request, options.as_ref()).await
+        let response = self
+            .http_client
+            .send_with_retry(request, options.as_ref())
+            .await?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(crate::error::ApiError::from_response(
+                status,
+                Some(body.as_str()),
+            ));
+        }
+
+        let _ = response;
+        Ok(())
     }
 
-    /// Creates list of users with given input array.
+    /// Creates list of users with given input array
     ///
     /// # Arguments
     ///
@@ -77,7 +92,7 @@ impl UserClient {
         &self,
         body: Option<&serde_json::Value>,
         options: Option<RequestOptions>,
-    ) -> Result<User, crate::error::ApiError> {
+    ) -> Result<String, crate::error::ApiError> {
         let url = "/user/createWithList";
 
         let mut request = self.http_client.post(url);
@@ -91,12 +106,25 @@ impl UserClient {
         let config = self.config.get_user_config();
         request = crate::core::HttpClient::apply_custom_headers(request, &config);
 
-        self.http_client.send_json(request, options.as_ref()).await
+        let response = self
+            .http_client
+            .send_with_retry(request, options.as_ref())
+            .await?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(crate::error::ApiError::from_response(
+                status,
+                Some(body.as_str()),
+            ));
+        }
+
+        let result = response.text().await?;
+        Ok(result)
     }
 
-    /// Logs user into the system.
-    ///
-    /// Log into the system.
+    /// Logs user into the system
     ///
     /// # Arguments
     ///
@@ -144,9 +172,7 @@ impl UserClient {
         Ok(result)
     }
 
-    /// Logs out current logged in user session.
-    ///
-    /// Log user out of the system.
+    /// Logs out current logged in user session
     ///
     /// # Arguments
     ///
@@ -154,7 +180,7 @@ impl UserClient {
     ///
     /// # Returns
     ///
-    /// successful operation
+    /// No content is returned by this endpoint.
     pub async fn logout_user(
         &self,
         options: Option<RequestOptions>,
@@ -184,13 +210,11 @@ impl UserClient {
         Ok(())
     }
 
-    /// Get user by user name.
-    ///
-    /// Get user detail based on username.
+    /// Get user by user name
     ///
     /// # Arguments
     ///
-    /// * `username` - The name that needs to be fetched. Use user1 for testing
+    /// * `username` - The name that needs to be fetched. Use user1 for testing.
     /// * `options` - Per-call overrides
     ///
     /// # Returns
@@ -200,7 +224,7 @@ impl UserClient {
         &self,
         username: &str,
         options: Option<RequestOptions>,
-    ) -> Result<User, crate::error::ApiError> {
+    ) -> Result<String, crate::error::ApiError> {
         let url = format!("/user/{}", username);
 
         let mut request = self.http_client.get(url);
@@ -208,22 +232,37 @@ impl UserClient {
         let config = self.config.get_user_config();
         request = crate::core::HttpClient::apply_custom_headers(request, &config);
 
-        self.http_client.send_json(request, options.as_ref()).await
+        let response = self
+            .http_client
+            .send_with_retry(request, options.as_ref())
+            .await?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(crate::error::ApiError::from_response(
+                status,
+                Some(body.as_str()),
+            ));
+        }
+
+        let result = response.text().await?;
+        Ok(result)
     }
 
-    /// Update user resource.
+    /// Update user
     ///
     /// This can only be done by the logged in user.
     ///
     /// # Arguments
     ///
-    /// * `username` - name that need to be deleted
+    /// * `username` - name that needs to be updated
     /// * `body` - Update an existent user in the store
     /// * `options` - Per-call overrides
     ///
     /// # Returns
     ///
-    /// successful operation
+    /// No content is returned by this endpoint.
     pub async fn update_user(
         &self,
         username: &str,
@@ -261,7 +300,7 @@ impl UserClient {
         Ok(())
     }
 
-    /// Delete user resource.
+    /// Delete user
     ///
     /// This can only be done by the logged in user.
     ///
@@ -272,7 +311,7 @@ impl UserClient {
     ///
     /// # Returns
     ///
-    /// User deleted
+    /// No content is returned by this endpoint.
     pub async fn delete_user(
         &self,
         username: &str,

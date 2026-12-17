@@ -10,7 +10,7 @@ pub enum Environment {
 impl Environment {
     pub fn url(&self) -> &'static str {
         match self {
-            Environment::Default => "/api/v3",
+            Environment::Default => "https://swagger/api/v3",
         }
     }
 }

@@ -17,7 +17,7 @@ const FIELDS: &[&str] = &[
 
 #[derive(ClapArgs)]
 #[command(
-    after_help = "Output fields:\n  id  username  firstName  lastName  email  password  phone  userStatus"
+    after_help = "Output fields:\n  id  username  firstName  lastName  email  password  phone  userStatus\n\nDocs: http://swagger.io"
 )]
 pub struct Args {
     #[arg(
@@ -49,8 +49,10 @@ pub fn layout(args: &Args) -> Layout {
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     input::params_object(args.params.as_deref(), &[])?;
     let body: Option<serde_json::Value> = input::typed_json("body/--json", args.body, true, "{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/m1\"},\"$defs\":{\"m1\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"username\":{\"type\":\"string\"},\"firstName\":{\"type\":\"string\"},\"lastName\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"password\":{\"type\":\"string\"},\"phone\":{\"type\":\"string\"},\"userStatus\":{\"type\":\"integer\"}}}}}")?;
+    crate::error::sending("POST");
     let response = client
         .user_create_users_with_list_input(body.as_ref())
         .await?;
-    Ok(crate::Output::Json(response))
+    crate::error::sent();
+    Ok(crate::Output::Text(response))
 }

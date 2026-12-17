@@ -1,5 +1,5 @@
 {
-  "sdkGenVersion": "3.33.0",
+  "sdkGenVersion": "3.47.0",
   "resolvedGeneratorVersion": "next",
   "config": {
     "schemaVersion": "sdk-config-ir/v1",
@@ -17,7 +17,7 @@
       "sdkName": "petstore",
       "apiName": "petstore",
       "organizationName": "petstore-fern-build",
-      "sdkVersion": "0.1.0"
+      "sdkVersion": "0.1.1"
     },
     "api": {
       "baseUrl": "",
@@ -40,34 +40,10 @@
       "additionalConstructorParameters": []
     },
     "package": {
-      "packageName": "@adi-postman-private/petstore-cli-test",
       "repository": "https://github.com/Postman-AdiBarHalevi/petstore-cli"
     },
     "output": {
-      "delivery": "github",
-      "github": {
-        "repository": "Postman-AdiBarHalevi/petstore-cli",
-        "branch": "main",
-        "mode": "push",
-        "verify": false,
-        "skipIfNoDiff": false,
-        "autoMerge": false
-      },
-      "publish": {
-        "registry": "npm"
-      },
-      "distribution": {
-        "githubApp": {
-          "appIdSecretName": "APP_ID",
-          "privateKeySecretName": "APP_PRIVATE_KEY"
-        },
-        "homebrew": {
-          "tap": "Postman-AdiBarHalevi/petstore-cli-tap"
-        },
-        "scoop": {
-          "bucket": "Postman-AdiBarHalevi/petstore-cli-tap"
-        }
-      },
+      "delivery": "zip",
       "credentialResolution": "refs-only"
     },
     "docs": {},
@@ -94,26 +70,41 @@
     ".gitignore",
     "cli/src/main.rs",
     "cli/src/builtin.rs",
-    "cli/src/completion_setup.rs",
-    "cli/src/user_dirs.rs",
+    "cli/src/router.rs",
+    "cli/src/builtin/docs.rs",
+    "cli/src/builtin/completion_setup.rs",
+    "cli/src/config/user_dirs.rs",
     "cli/src/api.rs",
     "cli/src/auth.rs",
     "cli/src/error.rs",
-    "cli/src/credentials.rs",
+    "cli/src/auth/credentials.rs",
     "cli/src/custom_command.rs",
     "cli/src/hooks.rs",
     "cli/src/commands/custom/mod.rs",
     ".fernignore",
     ".agents/skills/custom-commands/SKILL.md",
-    "cli/src/printer.rs",
-    "cli/src/layout.rs",
-    "cli/src/help.rs",
+    "cli/src/output/printer.rs",
+    "cli/src/output/response.rs",
+    "cli/src/output/layout.rs",
+    "cli/src/output/help.rs",
     "cli/src/input.rs",
-    "cli/src/dotenv.rs",
-    "cli/src/network.rs",
-    "cli/src/debug.rs",
-    "cli/src/dry_run.rs",
-    "cli/src/log.rs",
+    "cli/src/input/body.rs",
+    "cli/src/input/choice.rs",
+    "cli/src/input/header_param.rs",
+    "cli/src/input/json_flag.rs",
+    "cli/src/input/json_shape.rs",
+    "cli/src/input/list.rs",
+    "cli/src/input/params.rs",
+    "cli/src/input/path_param.rs",
+    "cli/src/input/required_param.rs",
+    "cli/src/input/variant.rs",
+    "cli/src/input/words.rs",
+    "cli/src/config/dotenv.rs",
+    "cli/src/http/network.rs",
+    "cli/src/http/transport.rs",
+    "cli/src/tooling/debug.rs",
+    "cli/src/tooling/dry_run.rs",
+    "cli/src/tooling/log.rs",
     "README.md",
     "reference.md",
     ".agents/skills/petstore-shared/SKILL.md",
@@ -146,8 +137,12 @@
     "dist-workspace.toml",
     ".github/workflows/release.yml",
     ".github/workflows/ci.yml",
+    ".github/workflows/reference.yml",
     ".github/workflows/lockfile.yml",
-    ".github/workflows/publish-npm.yml",
+    "cli/src/tooling/mod.rs",
+    "cli/src/config/mod.rs",
+    "cli/src/output/mod.rs",
+    "cli/src/http/mod.rs",
     "petstore-sdk/Cargo.toml",
     "petstore-sdk/src/config.rs",
     "petstore-sdk/src/core/config_manager.rs",

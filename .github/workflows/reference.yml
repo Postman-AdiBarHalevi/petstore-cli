@@ -1,0 +1,116 @@
+name: Command reference
+
+# Adds the custom and built-in commands to reference.md, which the generator writes from the spec alone:
+# `petstore __docs` walks the command tree of the built CLI. It runs on every branch, so a pull request shows the
+# file before it merges. It commits the file when it changed, and opens a pull request instead when the branch does not
+# take the push. A push of GITHUB_TOKEN starts no workflow, so it runs ci.yml on the new commit itself.
+on:
+  push:
+    branches: ['**', '!command-reference/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reference-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTFLAGS: '-A warnings'
+
+# The branch's code runs in `build`, which holds no write access. `commit` takes only the file it wrote.
+jobs:
+  build:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: cargo build
+
+      - name: Write the command reference
+        run: ./target/debug/petstore __docs
+
+      - name: Upload the command reference
+        uses: actions/upload-artifact@v4
+        with:
+          name: reference
+          path: reference.md
+
+  reference:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Download the command reference
+        uses: actions/download-artifact@v7
+        with:
+          name: reference
+          path: ${{ runner.temp }}/reference
+
+      - name: Update the command reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit() {
+            cat "${RUNNER_TEMP}/reference/reference.md" > reference.md || exit 1
+            if git diff --quiet -- reference.md; then
+              return 1
+            fi
+            git add reference.md || exit 1
+            git commit -m "docs: update command reference" || exit 1
+          }
+          pushed() {
+            git push origin "HEAD:${GITHUB_REF_NAME}" || return 1
+            gh workflow run ci.yml --ref "${GITHUB_REF_NAME}" ||
+              echo "::warning::Committed the command reference but could not run CI on that commit. Push any commit to ${GITHUB_REF_NAME} to run the checks."
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          commit || exit 0
+          if pushed; then
+            exit 0
+          fi
+          # lockfile.yml may have pushed Cargo.lock to the branch while the CLI built.
+          git fetch --depth=1 origin "${GITHUB_REF_NAME}"
+          if [ "$(git rev-parse FETCH_HEAD)" != "${GITHUB_SHA}" ]; then
+            if [ -n "$(git diff --name-only "${GITHUB_SHA}" FETCH_HEAD -- . ':(exclude)Cargo.lock')" ]; then
+              echo "${GITHUB_REF_NAME} has newer commits. The run for them updates the command reference."
+              exit 0
+            fi
+            git reset --hard FETCH_HEAD
+            commit || exit 0
+            if pushed; then
+              exit 0
+            fi
+          fi
+          BRANCH="command-reference/${GITHUB_REF_NAME}"
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+          gh workflow run ci.yml --ref "${BRANCH}" ||
+            echo "::warning::Could not run CI on ${BRANCH}. Push any commit to it to run the checks."
+          if [ -z "$(gh pr list --head "${BRANCH}" --state open --json number --jq '.[].number')" ]; then
+            if ! gh pr create --base "${GITHUB_REF_NAME}" --head "${BRANCH}" \
+              --title "docs: update command reference" \
+              --body "Adds the custom and built-in commands to reference.md, written by \`petstore __docs\`."; then
+              echo "::warning::Pushed the command reference to ${BRANCH} but could not open a pull request. Enable 'Allow GitHub Actions to create and approve pull requests' in the Actions settings of the repository, or open it by hand."
+            fi
+          fi

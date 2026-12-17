@@ -1,6 +1,6 @@
 pub use crate::prelude::*;
 
-/// Query parameters for Updates a pet in the store with form data.
+/// Query parameters for Updates a pet in the store with form data
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct UpdatePetWithFormQueryRequest {
     /// Name of pet that needs to be updated

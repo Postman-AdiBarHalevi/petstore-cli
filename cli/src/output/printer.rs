@@ -27,7 +27,7 @@ pub enum Format {
     /// One JSON line for each item
     #[value(alias = "ndjson")]
     Jsonl,
-    /// Not supported yet: the SDK does not give the CLI the status line and the headers of a response
+    /// Status line, headers and body of the response, like `curl -i`, for a command that sends one request
     Http,
 }
 
@@ -232,13 +232,53 @@ pub struct Heading {
 }
 
 impl Heading {
-    fn plain(title: &str) -> Self {
+    /// The head of a column that shows the field `name`, which the title is made from.
+    pub fn of_field(name: &str) -> Self {
         Self {
-            title: title.to_string(),
+            title: title_of(name),
             right: false,
             max_width: MAX_COLUMN_WIDTH,
         }
     }
+}
+
+/// The title of a column for a field: its words in capitals, a new word at each capital letter, underscore or hyphen,
+/// so `phoneNumber` is `PHONE NUMBER`. A nested field keeps its dots, `owner.firstName` is `OWNER.FIRST NAME`.
+pub fn title_of(name: &str) -> String {
+    let mut title = String::with_capacity(name.len() + 4);
+    let mut previous: Option<char> = None;
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '_' || c == '-' {
+            if !title.is_empty() && !title.ends_with(' ') && !title.ends_with('.') {
+                title.push(' ');
+            }
+        } else {
+            // A word starts at a capital after a lower case letter or digit (`phoneNumber`), or at the last capital of
+            // a run that is followed by a lower case letter (`HTTPStatus`).
+            let after_lower = previous.is_some_and(|p| p.is_lowercase() || p.is_ascii_digit());
+            let ends_run = previous.is_some_and(char::is_uppercase)
+                && chars.peek().is_some_and(|n| n.is_lowercase())
+                && !is_plural_tail(chars.clone());
+            if c == '.' && title.ends_with(' ') {
+                title.pop();
+            }
+            if c.is_uppercase() && (after_lower || ends_run) && !title.ends_with(' ') {
+                title.push(' ');
+            }
+            title.extend(c.to_uppercase());
+        }
+        previous = Some(c);
+    }
+    title.truncate(title.trim_end().len());
+    title
+}
+
+fn is_plural_tail(mut rest: std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    rest.next() == Some('s')
+        && !rest
+            .peek()
+            .is_some_and(|n| n.is_lowercase() || n.is_ascii_digit())
 }
 
 /// A list as a table, an object as keys and values. The header of a list, and the blank line before an object, are
@@ -320,7 +360,7 @@ fn item_table(items: &[Value], first: bool, layout: &Layout) -> String {
         .collect();
     let headings: Vec<Heading> = columns
         .iter()
-        .map(|column| Heading::plain(column))
+        .map(|column| Heading::of_field(column))
         .collect();
     draw(&headings, rows, first)
 }

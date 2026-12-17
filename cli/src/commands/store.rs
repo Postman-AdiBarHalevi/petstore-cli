@@ -10,13 +10,13 @@ mod place_order;
 
 #[derive(Subcommand)]
 pub enum Command {
-    #[command(name = "get-inventory", about = "Returns pet inventories by status.")]
+    #[command(name = "get-inventory", about = "Returns pet inventories by status")]
     GetInventory(get_inventory::Args),
-    #[command(name = "place-order", about = "Place an order for a pet.")]
+    #[command(name = "place-order", about = "Place an order for a pet")]
     PlaceOrder(place_order::Args),
-    #[command(name = "get-order-by-id", about = "Find purchase order by ID.")]
+    #[command(name = "get-order-by-id", about = "Find purchase order by ID")]
     GetOrderById(get_order_by_id::Args),
-    #[command(name = "delete-order", about = "Delete purchase order by identifier.")]
+    #[command(name = "delete-order", about = "Delete purchase order by ID")]
     DeleteOrder(delete_order::Args),
 }
 
@@ -48,6 +48,16 @@ impl Command {
             Self::PlaceOrder(args) => place_order::layout(args),
             Self::GetOrderById(args) => get_order_by_id::layout(args),
             Self::DeleteOrder(args) => delete_order::layout(args),
+        }
+    }
+
+    /// Whether the command sends one request and prints its response, which `--format http` shows.
+    pub fn sends_one_request(&self) -> bool {
+        match self {
+            Self::GetInventory(_) => true,
+            Self::PlaceOrder(_) => true,
+            Self::GetOrderById(_) => true,
+            Self::DeleteOrder(_) => true,
         }
     }
 }

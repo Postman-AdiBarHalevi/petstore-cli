@@ -17,7 +17,7 @@ const FIELDS: &[&str] = &[
 
 #[derive(ClapArgs)]
 #[command(
-    after_help = "Output fields:\n  id  name  category  category.id  category.name  photoUrls  tags  status"
+    after_help = "Output fields:\n  id  name  category  category.id  category.name  photoUrls  tags  status\n\nDocs: http://swagger.io"
 )]
 pub struct Args {
     #[arg(long = "pet-id", help = "ID of pet to return")]
@@ -43,9 +43,12 @@ pub fn layout(args: &Args) -> Layout {
 
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     let params = input::Params::parse(args.params.as_deref(), &["petId"])?;
+    input::require(&[("--pet-id", params.has("petId") || args.pet_id.is_some())])?;
     let pet_id = params
         .scalar("petId", args.pet_id)?
         .ok_or_else(|| input::missing_parameter("petId", "--pet-id"))?;
+    crate::error::sending("GET");
     let response = client.pet_get_pet_by_id(pet_id).await?;
-    Ok(crate::Output::Json(response))
+    crate::error::sent();
+    Ok(crate::Output::Text(response))
 }

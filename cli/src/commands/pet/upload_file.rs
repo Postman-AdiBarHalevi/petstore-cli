@@ -9,7 +9,7 @@ use crate::layout::Layout;
 const FIELDS: &[&str] = &["code", "type", "message"];
 
 #[derive(ClapArgs)]
-#[command(after_help = "Output fields:\n  code  type  message")]
+#[command(after_help = "Output fields:\n  code  type  message\n\nDocs: http://swagger.io")]
 pub struct Args {
     #[arg(long = "pet-id", help = "ID of pet to update")]
     pet_id: Option<i64>,
@@ -42,6 +42,7 @@ pub fn layout(args: &Args) -> Layout {
 
 pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, CliError> {
     let params = input::Params::parse(args.params.as_deref(), &["petId", "additionalMetadata"])?;
+    input::require(&[("--pet-id", params.has("petId") || args.pet_id.is_some())])?;
     let pet_id = params
         .scalar("petId", args.pet_id)?
         .ok_or_else(|| input::missing_parameter("petId", "--pet-id"))?;
@@ -53,6 +54,8 @@ pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, 
             .map(|source| input::body_bytes("file", source))
             .transpose()?,
     };
+    crate::error::sending("POST");
     let response = client.pet_upload_file(pet_id, &request).await?;
+    crate::error::sent();
     Ok(crate::Output::Json(response))
 }

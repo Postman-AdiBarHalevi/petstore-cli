@@ -11,12 +11,12 @@ description: 'Commands of `petstore pet`: add, update, find-pets-by-status, find
 
 - `POST /pet` → `petstore pet add` — Add a new pet to the store. Needs `--body`.
 - `PUT /pet` → `petstore pet update` — Update an existing pet. Needs `--body`.
-- `GET /pet/findByStatus` → `petstore pet find-pets-by-status` — Finds Pets by status. Needs `--status`.
-- `GET /pet/findByTags` → `petstore pet find-pets-by-tags` — Finds Pets by tags. Needs `--tags`.
+- `GET /pet/findByStatus` → `petstore pet find-pets-by-status` — Finds Pets by status.
+- `GET /pet/findByTags` → `petstore pet find-pets-by-tags` — Finds Pets by tags.
 - `GET /pet/{petId}` → `petstore pet get-pet-by-id` — Find pet by ID. Needs `--pet-id`.
 - `POST /pet/{petId}` → `petstore pet update-pet-with-form` — Updates a pet in the store with form data. Needs `--pet-id`.
 - `DELETE /pet/{petId}` → `petstore pet delete` — Deletes a pet. Needs `--pet-id`.
-- `POST /pet/{petId}/uploadImage` → `petstore pet upload-file` — Uploads an image. Needs `--pet-id`.
+- `POST /pet/{petId}/uploadImage` → `petstore pet upload-file` — uploads an image. Needs `--pet-id`.
 
 ## Discovering commands
 

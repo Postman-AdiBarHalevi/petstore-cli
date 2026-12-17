@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::builtin;
 use crate::error::CliError;
+use crate::hooks::{self, Message};
 use crate::user_dirs;
 
 const NAME: &str = "petstore";
@@ -261,16 +262,21 @@ fn write(file: &Path, contents: &[u8]) -> std::io::Result<()> {
 /// Says what was done and how to use it in the terminal that is open.
 fn report(shell: Shell, edit: &Edit, places: &Places, was_done: bool, out: &mut impl Write) {
     let file = places.shown(edit.file());
+    let words = [("shell", shell.name()), ("file", file.as_str())];
     let message = if was_done {
-        format!(
-            "Tab completion for {} is already set up in {file}.",
-            shell.name()
-        )
+        hooks::text(Message::CompletionAlreadyOn, &words).unwrap_or_else(|| {
+            format!(
+                "Tab completion for {} is already set up in {file}.",
+                shell.name()
+            )
+        })
     } else {
-        format!(
-            "Turned on tab completion for {} in {file}.\nRun `source {file}` to use it in this terminal, or open a new one.",
-            shell.name()
-        )
+        hooks::text(Message::CompletionEnabled, &words).unwrap_or_else(|| {
+            format!(
+                "Turned on tab completion for {} in {file}.\nRun `source {file}` to use it in this terminal, or open a new one.",
+                shell.name()
+            )
+        })
     };
     let _ = writeln!(out, "{message}");
 }
@@ -362,7 +368,12 @@ pub fn offer() {
     let yes = ask(shell, &mut std::io::stdin().lock(), &mut std::io::stderr());
     let _ = std::fs::write(&answer_file, if yes { "yes\n" } else { "no\n" });
     if !yes {
-        eprintln!("Run `{NAME} {COMPLETION} install` any time to turn it on.");
+        eprintln!(
+            "{}",
+            hooks::text(Message::CompletionDeclined, &[("cli", NAME)]).unwrap_or_else(|| format!(
+                "Run `{NAME} {COMPLETION} install` any time to turn it on."
+            ))
+        );
         return;
     }
     match edit.make() {
@@ -388,7 +399,9 @@ fn is_set(value: Option<&str>) -> bool {
 
 /// Asks the question. Only a plain yes, or just enter, is a yes: a file is never written on a doubtful answer.
 fn ask(shell: Shell, input: &mut impl BufRead, out: &mut impl Write) -> bool {
-    let _ = write!(out, "Turn on tab completion for {}? [Y/n] ", shell.name());
+    let question = hooks::text(Message::CompletionQuestion, &[("shell", shell.name())])
+        .unwrap_or_else(|| format!("Turn on tab completion for {}? [Y/n] ", shell.name()));
+    let _ = write!(out, "{question}");
     let _ = out.flush();
     let mut line = String::new();
     match input.read_line(&mut line) {

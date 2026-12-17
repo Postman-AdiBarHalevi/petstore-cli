@@ -26,32 +26,32 @@ petstore auth status
 
 These flags are available on every command:
 
-| Flag                  | Type                                       | Environment variable         | Description                                                                       |
-| --------------------- | ------------------------------------------ | ---------------------------- | --------------------------------------------------------------------------------- |
-| `--base-url`          | URL                                        | `PETSTORE_BASE_URL`          | Base URL of the API                                                               |
-| `--token`             | string                                     | `PETSTORE_TOKEN`             | Access token                                                                      |
-| `--api-key`           | string                                     | `PETSTORE_API_KEY`           | API key                                                                           |
-| `--format`            | one of: json, table, yaml, csv, raw, jsonl |                              | Output format. Without it: a table on a terminal, JSON when piped                 |
-| `--human`             | switch                                     |                              | Print a table, as on a terminal, even when piped                                  |
-| `-q, --quiet`         | switch                                     |                              | Print nothing when the command succeeds                                           |
-| `--query`             | JMESPath                                   |                              | JMESPath expression that selects the part of the response to print                |
-| `--user-agent-suffix` | text                                       | `PETSTORE_USER_AGENT_SUFFIX` | Text added after the user agent of the SDK                                        |
-| `--retries`           | integer                                    | `PETSTORE_RETRIES`           | How many times a failed request is tried again, as far as it is safe to repeat it |
-| `--no-retry`          | switch                                     |                              | Never try a failed request again                                                  |
-| `--debug`             | switch                                     |                              | Write what the CLI decided to standard error, never a secret                      |
-| `--dry-run`           | switch                                     |                              | Print the request the command would send, without sending it                      |
+| Flag                  | Type                                             | Environment variable         | Description                                                                       |
+| --------------------- | ------------------------------------------------ | ---------------------------- | --------------------------------------------------------------------------------- |
+| `--base-url`          | URL                                              | `PETSTORE_BASE_URL`          | Base URL of the API                                                               |
+| `--token`             | string                                           | `PETSTORE_TOKEN`             | Access token                                                                      |
+| `--api-key`           | string                                           | `PETSTORE_API_KEY`           | API key                                                                           |
+| `--format`            | one of: json, table, yaml, csv, raw, jsonl, http |                              | Output format. Without it: a table on a terminal, JSON when piped                 |
+| `--human`             | switch                                           |                              | Print a table, as on a terminal, even when piped                                  |
+| `-q, --quiet`         | switch                                           |                              | Print nothing when the command succeeds                                           |
+| `--query`             | JMESPath                                         |                              | JMESPath expression that selects the part of the response to print                |
+| `--user-agent-suffix` | text                                             | `PETSTORE_USER_AGENT_SUFFIX` | Text added after the user agent of the SDK                                        |
+| `--retries`           | integer                                          | `PETSTORE_RETRIES`           | How many times a failed request is tried again, as far as it is safe to repeat it |
+| `--no-retry`          | switch                                           |                              | Never try a failed request again                                                  |
+| `--debug`             | switch                                           |                              | Write what the CLI decided to standard error, never a secret                      |
+| `--dry-run`           | switch                                           |                              | Print the request the command would send, without sending it                      |
 
 ## Output formats
 
 ```bash
 # JSON, which is also what a pipe gets
-petstore store get-inventory --format json
+petstore pet find-pets-by-status --format json
 
 # A table
-petstore store get-inventory --format table
+petstore pet find-pets-by-status --format table
 
 # Only the part of the response you need, as a JMESPath expression
-petstore store get-inventory --query '<expression>'
+petstore pet find-pets-by-status --query '<expression>'
 ```
 
 ## Dry run
@@ -59,7 +59,7 @@ petstore store get-inventory --query '<expression>'
 `--dry-run` prints the request a command would send, without sending it:
 
 ```bash
-petstore store get-inventory --dry-run
+petstore pet find-pets-by-status --dry-run
 ```
 
 ## Errors

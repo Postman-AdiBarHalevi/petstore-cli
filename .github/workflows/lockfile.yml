@@ -1,46 +1,48 @@
 name: Lockfile
 
-# Keeps Cargo.lock in step with the Cargo.toml files. When a pull request changes one, it refreshes the lock (the crates of
-# this workspace only, never a dependency) and commits it to the branch of the pull request, so the lock lands in the same
-# merge. It also makes the lock when the repository has none.
+# Keeps Cargo.lock in step with the Cargo.toml files. When a pull request or a push changes one, it refreshes the lock (the
+# crates of this workspace only, never a dependency) and commits it to the branch, so the lock lands in the same merge. It
+# also makes the lock when the repository has none. A branch that does not accept the push gets the lock in a pull request.
 on:
   pull_request:
     paths:
       - 'Cargo.toml'
       - '**/Cargo.toml'
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'Cargo.toml'
+      - '**/Cargo.toml'
+  workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
-  group: lockfile-${{ github.head_ref }}
+  group: lockfile-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   lock:
-    # The token of a workflow cannot push to the branch of a fork.
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    # The token of a workflow cannot push to the branch of a fork, and a tag has no branch to push to.
+    if: ${{ github.ref_type == 'branch' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     steps:
-      - name: Create a token for the push
-        id: app-token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-
-      - name: Checkout the branch of the pull request
+      - name: Checkout the branch
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.head_ref }}
-          token: ${{ steps.app-token.outputs.token }}
+          ref: ${{ github.head_ref || github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          rustflags: ''
+        id: rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
 
       - name: Refresh Cargo.lock
         run: cargo update --workspace
@@ -49,6 +51,10 @@ jobs:
         run: cargo metadata --locked --format-version 1 > /dev/null
 
       - name: Commit Cargo.lock
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if git check-ignore -q Cargo.lock; then
@@ -63,4 +69,23 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Cargo.lock
           git commit -m "chore: update Cargo.lock"
-          git push
+          if git push; then
+            exit 0
+          fi
+          if test "$EVENT" = "pull_request"; then
+            exit 1
+          fi
+          echo "The branch does not accept a push; proposing the lock in a pull request."
+          lock_branch="chore/cargo-lock-$BRANCH"
+          git push --force origin "HEAD:refs/heads/$lock_branch"
+          open_prs="$(gh pr list --head "$lock_branch" --base "$BRANCH" --json number --jq length)"
+          if test "$open_prs" = "0"; then
+            gh pr create --head "$lock_branch" --base "$BRANCH" \
+              --title "chore: update Cargo.lock" \
+              --body "Refreshes Cargo.lock to agree with the Cargo.toml files of this branch."
+          fi
+
+      - name: Say how the checks start
+        if: always()
+        run: |
+          echo "::notice::A commit pushed with the token of this workflow does not start the checks of the pull request. Close and reopen the pull request to run them, or configure a GitHub App in the sdk-config (output.distribution.githubApp) so they start by themselves."

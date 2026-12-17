@@ -1,4 +1,4 @@
-use crate::config::ClientConfig;
+use crate::config::{ClientConfig, TransportConfig};
 use crate::core::RequestOptions;
 use reqwest::{Client, RequestBuilder, Response};
 use std::sync::RwLock;
@@ -29,11 +29,132 @@ impl std::fmt::Debug for RetryObserver {
     }
 }
 
+/// What a response is told as: the HTTP version, the status, its reason and the headers in the order they came. The body is
+/// never read for it.
+#[derive(Debug, Clone)]
+pub struct ResponseEvent {
+    pub version: String,
+    pub status: u16,
+    pub reason: String,
+    pub headers: Vec<(String, String)>,
+}
+
+impl ResponseEvent {
+    fn of(response: &Response) -> Self {
+        let status = response.status();
+        Self {
+            version: version_label(response.version()),
+            status: status.as_u16(),
+            reason: status.canonical_reason().unwrap_or_default().to_string(),
+            headers: response
+                .headers()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.as_str().to_string(),
+                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+fn version_label(version: reqwest::Version) -> String {
+    match version {
+        reqwest::Version::HTTP_2 => "HTTP/2".to_string(),
+        reqwest::Version::HTTP_3 => "HTTP/3".to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// A function the client tells each response to, the ones a retry goes on from included: the last one told is the answer.
+#[derive(Clone)]
+pub struct ResponseObserver(std::sync::Arc<dyn Fn(&ResponseEvent) + Send + Sync>);
+
+impl ResponseObserver {
+    pub fn new(observer: impl Fn(&ResponseEvent) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(observer))
+    }
+}
+
+impl std::fmt::Debug for ResponseObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ResponseObserver")
+    }
+}
+
+/// A client builder with the proxy of the config and the check of the certificate. The user agent and the timeout are
+/// the caller's to add.
+pub fn transport_builder(
+    transport: &TransportConfig,
+) -> Result<reqwest::ClientBuilder, crate::error::ApiError> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::CertificateDer;
+    let configuration = |error: reqwest::Error| {
+        crate::error::ApiError::Configuration(error.without_url().to_string())
+    };
+    let mut builder = reqwest::Client::builder();
+    if let Some(url) = &transport.proxy {
+        let direct = transport
+            .no_proxy
+            .as_deref()
+            .and_then(reqwest::NoProxy::from_string);
+        let proxy = reqwest::Proxy::all(url.as_str())
+            .map_err(configuration)?
+            .no_proxy(direct);
+        builder = builder.no_proxy().proxy(proxy);
+    }
+    if transport.accept_invalid_certificates {
+        return Ok(builder.danger_accept_invalid_certs(true));
+    }
+    let extra: Vec<CertificateDer<'static>> = transport
+        .extra_roots_pem
+        .iter()
+        .flat_map(|pem| CertificateDer::pem_slice_iter(pem).filter_map(Result::ok))
+        .collect();
+    if !transport.extra_roots_pem.is_empty() && extra.is_empty() {
+        return Err(crate::error::ApiError::Configuration(
+            "the extra root certificates hold no certificate in PEM form".to_string(),
+        ));
+    }
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    // A machine whose system gives the verifier no certificate to start from (a container without `ca-certificates`) still
+    // reaches a public API, with the roots that reqwest carries and the extra ones. The test is made without the extra
+    // roots, which would stop the store from being empty. On Linux the verifier reads `SSL_CERT_FILE` or `SSL_CERT_DIR` in
+    // place of the system roots, so when either is set the roots of reqwest stay trusted besides it.
+    let system_roots_replaced = cfg!(all(
+        unix,
+        not(any(target_vendor = "apple", target_os = "android"))
+    )) && ["SSL_CERT_FILE", "SSL_CERT_DIR"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some());
+    if system_roots_replaced || rustls_platform_verifier::Verifier::new(provider.clone()).is_err() {
+        for der in &extra {
+            builder = builder
+                .add_root_certificate(reqwest::Certificate::from_der(der).map_err(configuration)?);
+        }
+        return Ok(builder);
+    }
+    let verifier =
+        rustls_platform_verifier::Verifier::new_with_extra_roots(extra, provider.clone())
+            .map_err(|error| crate::error::ApiError::Configuration(error.to_string()))?;
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| crate::error::ApiError::Configuration(error.to_string()))?
+        .dangerous()
+        .with_custom_certificate_verifier(std::sync::Arc::new(verifier))
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(builder.use_preconfigured_tls(tls))
+}
+
 pub struct HttpClient {
     client: Client,
     base_url: RwLock<String>,
     max_retries: u32,
     retry_observer: Option<RetryObserver>,
+    response_observer: Option<ResponseObserver>,
 }
 
 impl HttpClient {
@@ -43,14 +164,16 @@ impl HttpClient {
             timeout,
             max_retries,
             retry_observer,
+            response_observer,
             user_agent,
             reqwest_client,
+            transport,
             ..
         } = config;
         let client = match reqwest_client {
             Some(client) => client,
             None => {
-                let client = Client::builder()
+                let client = transport_builder(&transport)?
                     .user_agent(&user_agent)
                     .timeout(timeout)
                     .build()
@@ -63,6 +186,7 @@ impl HttpClient {
             base_url: RwLock::new(base_url),
             max_retries,
             retry_observer,
+            response_observer,
         })
     }
 
@@ -91,6 +215,17 @@ impl HttpClient {
 
     pub fn delete(&self, path: impl AsRef<str>) -> RequestBuilder {
         self.client.delete(self.url(path.as_ref()))
+    }
+
+    async fn execute_observed(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<Response, reqwest::Error> {
+        let response = self.client.execute(request).await?;
+        if let Some(observer) = &self.response_observer {
+            (observer.0)(&ResponseEvent::of(&response));
+        }
+        Ok(response)
     }
 
     pub async fn send_with_retry(
@@ -133,10 +268,10 @@ impl HttpClient {
         for attempt in 0..max_attempts {
             let attempt_request = match request.try_clone() {
                 Some(r) => r,
-                None => return self.client.execute(request).await,
+                None => return self.execute_observed(request).await,
             };
 
-            match self.client.execute(attempt_request).await {
+            match self.execute_observed(attempt_request).await {
                 Ok(response) => {
                     if is_retryable_method
                         && attempt + 1 < max_attempts
@@ -202,7 +337,7 @@ impl HttpClient {
 
         // Unreachable: max_attempts is always >= 1, so the loop always returns.
         // Kept as the tail expression that gives the function its return type.
-        self.client.execute(request).await
+        self.execute_observed(request).await
     }
 
     /// Returns the server-directed retry delay (in ms) from rate-limit response headers,

@@ -9,17 +9,17 @@ use crate::error::CliError;
 
 #[allow(async_fn_in_trait)]
 pub trait Api {
-    async fn pet_add(&self, body: &serde_json::Value) -> Result<serde_json::Value, CliError>;
-    async fn pet_update(&self, body: &serde_json::Value) -> Result<serde_json::Value, CliError>;
+    async fn pet_add(&self, body: &serde_json::Value) -> Result<String, CliError>;
+    async fn pet_update(&self, body: &serde_json::Value) -> Result<String, CliError>;
     async fn pet_find_pets_by_status(
         &self,
         request: &FindPetsByStatusQueryRequest,
-    ) -> Result<serde_json::Value, CliError>;
+    ) -> Result<String, CliError>;
     async fn pet_find_pets_by_tags(
         &self,
         request: &FindPetsByTagsQueryRequest,
-    ) -> Result<serde_json::Value, CliError>;
-    async fn pet_get_pet_by_id(&self, pet_id: i64) -> Result<serde_json::Value, CliError>;
+    ) -> Result<String, CliError>;
+    async fn pet_get_pet_by_id(&self, pet_id: i64) -> Result<String, CliError>;
     async fn pet_update_pet_with_form(
         &self,
         pet_id: i64,
@@ -37,7 +37,7 @@ pub trait Api {
     ) -> Result<serde_json::Value, CliError>;
     async fn store_get_inventory(&self) -> Result<serde_json::Value, CliError>;
     async fn store_place_order(&self, body: Option<&Order>) -> Result<serde_json::Value, CliError>;
-    async fn store_get_order_by_id(&self, order_id: i64) -> Result<serde_json::Value, CliError>;
+    async fn store_get_order_by_id(&self, order_id: i64) -> Result<String, CliError>;
     async fn store_delete_order(&self, order_id: i64) -> Result<serde_json::Value, CliError>;
     async fn user_create(
         &self,
@@ -46,10 +46,10 @@ pub trait Api {
     async fn user_create_users_with_list_input(
         &self,
         body: Option<&serde_json::Value>,
-    ) -> Result<serde_json::Value, CliError>;
+    ) -> Result<String, CliError>;
     async fn user_login(&self, request: &LoginUserQueryRequest) -> Result<String, CliError>;
     async fn user_logout(&self) -> Result<serde_json::Value, CliError>;
-    async fn user_get_user_by_name(&self, username: &str) -> Result<serde_json::Value, CliError>;
+    async fn user_get_user_by_name(&self, username: &str) -> Result<String, CliError>;
     async fn user_update(
         &self,
         username: &str,
@@ -59,51 +59,42 @@ pub trait Api {
 }
 
 impl Api for crate::Client {
-    async fn pet_add(&self, body: &serde_json::Value) -> Result<serde_json::Value, CliError> {
-        let response = self.pet.add_pet(body, None).await.map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+    async fn pet_add(&self, body: &serde_json::Value) -> Result<String, CliError> {
+        self.pet.add_pet(body, None).await.map_err(CliError::from)
     }
 
-    async fn pet_update(&self, body: &serde_json::Value) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .pet
+    async fn pet_update(&self, body: &serde_json::Value) -> Result<String, CliError> {
+        self.pet
             .update_pet(body, None)
             .await
-            .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+            .map_err(CliError::from)
     }
 
     async fn pet_find_pets_by_status(
         &self,
         request: &FindPetsByStatusQueryRequest,
-    ) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .pet
+    ) -> Result<String, CliError> {
+        self.pet
             .find_pets_by_status(request, None)
             .await
-            .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+            .map_err(CliError::from)
     }
 
     async fn pet_find_pets_by_tags(
         &self,
         request: &FindPetsByTagsQueryRequest,
-    ) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .pet
+    ) -> Result<String, CliError> {
+        self.pet
             .find_pets_by_tags(request, None)
             .await
-            .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+            .map_err(CliError::from)
     }
 
-    async fn pet_get_pet_by_id(&self, pet_id: i64) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .pet
+    async fn pet_get_pet_by_id(&self, pet_id: i64) -> Result<String, CliError> {
+        self.pet
             .get_pet_by_id(pet_id, None)
             .await
-            .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+            .map_err(CliError::from)
     }
 
     async fn pet_update_pet_with_form(
@@ -111,12 +102,11 @@ impl Api for crate::Client {
         pet_id: i64,
         request: &UpdatePetWithFormQueryRequest,
     ) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .pet
+        self.pet
             .update_pet_with_form(pet_id, request, None)
             .await
             .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+        Ok(serde_json::Value::Null)
     }
 
     async fn pet_delete(
@@ -162,13 +152,11 @@ impl Api for crate::Client {
         serde_json::to_value(response).map_err(CliError::from)
     }
 
-    async fn store_get_order_by_id(&self, order_id: i64) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .store
+    async fn store_get_order_by_id(&self, order_id: i64) -> Result<String, CliError> {
+        self.store
             .get_order_by_id(order_id, None)
             .await
-            .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+            .map_err(CliError::from)
     }
 
     async fn store_delete_order(&self, order_id: i64) -> Result<serde_json::Value, CliError> {
@@ -183,24 +171,21 @@ impl Api for crate::Client {
         &self,
         body: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .user
+        self.user
             .create_user(body, None)
             .await
             .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+        Ok(serde_json::Value::Null)
     }
 
     async fn user_create_users_with_list_input(
         &self,
         body: Option<&serde_json::Value>,
-    ) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .user
+    ) -> Result<String, CliError> {
+        self.user
             .create_users_with_list_input(body, None)
             .await
-            .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+            .map_err(CliError::from)
     }
 
     async fn user_login(&self, request: &LoginUserQueryRequest) -> Result<String, CliError> {
@@ -215,13 +200,11 @@ impl Api for crate::Client {
         Ok(serde_json::Value::Null)
     }
 
-    async fn user_get_user_by_name(&self, username: &str) -> Result<serde_json::Value, CliError> {
-        let response = self
-            .user
+    async fn user_get_user_by_name(&self, username: &str) -> Result<String, CliError> {
+        self.user
             .get_user_by_name(username, None)
             .await
-            .map_err(CliError::from)?;
-        serde_json::to_value(response).map_err(CliError::from)
+            .map_err(CliError::from)
     }
 
     async fn user_update(

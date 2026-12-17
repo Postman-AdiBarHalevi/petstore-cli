@@ -1,5 +1,9 @@
 //! The commands `completion` and `man`. They are answered from the raw arguments before the parser runs, so a group of
-//! the API must not have their names: the generator gives such a group another name.
+//! the API must not have their names: the generator gives such a group another name. `completion_setup` turns tab completion on and
+//! `docs` writes the commands the spec does not describe to `reference.md`.
+
+pub mod completion_setup;
+pub mod docs;
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -8,7 +12,6 @@ use clap::builder::PossibleValuesParser;
 use clap::{Arg, Command};
 use clap_complete::env::{CompleteEnv, Shells};
 
-use crate::completion_setup;
 use crate::error::CliError;
 use crate::layout::Layout;
 use crate::{help, printer};
@@ -19,6 +22,7 @@ const COMPLETION: &str = "completion";
 const INSTALL: &str = "install";
 const DRY_RUN: &str = "--dry-run";
 const MAN: &str = "man";
+const DOCS: &str = "__docs";
 /// The variable a registered completion script sets when it asks the binary for candidates.
 const COMPLETE_VAR: &str = "PETSTORE_COMPLETE";
 pub const SHELLS: [&str; 5] = ["bash", "zsh", "fish", "powershell", "elvish"];
@@ -47,25 +51,22 @@ pub fn add(cli: Command) -> Command {
 
 fn completion_command() -> Command {
     Command::new(COMPLETION)
-        .about("Generate shell completion scripts")
-        .long_about(format!(
-            "Generate a shell completion script, or turn completion on with `{INSTALL}`. The script is small and asks {NAME} for the \
-             candidates on each TAB, so it stays fast and never needs to be generated again after an upgrade."
-        ))
+        .about("Turn on tab completion for your shell")
         .arg_required_else_help(true)
+        .override_usage(format!("{NAME} {COMPLETION} {INSTALL} [SHELL]\n       {NAME} {COMPLETION} <SHELL>"))
+        // The screen leaves out the global flags that every command inherits: this command takes none of them.
+        .help_template("{about}\n\n{usage-heading} {usage}{after-help}\n\nOptions:\n  -h, --help  Print help")
         .after_help(format!(
-            "EXAMPLES:\n    \
-             # Turn it on for the shell you use (bash, zsh and fish)\n    \
-             {NAME} {COMPLETION} {INSTALL}\n    \
-             # Or print the script and add it yourself\n    \
-             # bash\n    \
-             echo 'eval \"$({NAME} {COMPLETION} bash)\"' >> ~/.bashrc\n    \
-             # zsh (after compinit)\n    \
-             echo 'source <({NAME} {COMPLETION} zsh)' >> ~/.zshrc\n    \
-             # fish\n    \
-             {NAME} {COMPLETION} fish > ~/.config/fish/completions/{NAME}.fish\n    \
-             # powershell\n    \
-             {NAME} {COMPLETION} powershell >> $PROFILE"
+            "Turn it on for the shell you use (bash, zsh or fish):\n\n    \
+             {NAME} {COMPLETION} {INSTALL}\n\n\
+             Or print the script for a shell and add the line yourself:\n\n  \
+             bash        echo 'eval \"$({NAME} {COMPLETION} bash)\"' >> ~/.bashrc\n  \
+             zsh         echo 'source <({NAME} {COMPLETION} zsh)' >> ~/.zshrc    (after compinit)\n  \
+             fish        {NAME} {COMPLETION} fish > ~/.config/fish/completions/{NAME}.fish\n  \
+             powershell  {NAME} {COMPLETION} powershell >> $PROFILE\n  \
+             elvish      echo 'eval ({NAME} {COMPLETION} elvish | slurp)' >> ~/.config/elvish/rc.elv\n\n\
+             The script is small and asks {NAME} for the candidates each time you press Tab,\n\
+             so it never needs to be generated again after an upgrade."
         ))
         .arg(
             Arg::new("shell")
@@ -94,16 +95,94 @@ fn man_command() -> Command {
         ))
 }
 
+/// Whether a registered completion script is asking for completions.
+pub fn completing() -> bool {
+    std::env::var(COMPLETE_VAR).is_ok_and(|shell| Shells::builtins().completer(&shell).is_some())
+}
+
+/// Adds each command of `stubs` that the tree does not have yet, so that Tab offers it, for example a feature that is
+/// downloaded on first use. Only the completion sees them: they are never run.
+fn with_completion_stubs(mut cli: Command, stubs: Vec<Command>) -> Command {
+    let mut added = Vec::new();
+    for stub in stubs {
+        if cli.find_subcommand(stub.get_name()).is_none() {
+            added.push(stub.get_name().to_string());
+            cli = cli.subcommand(stub);
+        }
+    }
+    if added.is_empty() {
+        return cli;
+    }
+    cli.build();
+    cli.mut_subcommand("help", |help| {
+        added.iter().fold(help, |help, name| {
+            help.mut_subcommand(name, |topic| topic.hide(true))
+        })
+    })
+}
+
+/// Bash splits `--flag=value` into the words `--flag`, `=` and `value`, which clap reads as a flag and a stray `=`. This drops the
+/// `=` after a flag, so that the word being completed is the value of the flag, and moves the index of that word with it.
+fn without_equals(args: &[OsString], index: usize) -> (Vec<OsString>, usize) {
+    let split = args
+        .iter()
+        .position(|arg| arg == "--")
+        .map_or(0, |at| at + 1);
+    let mut kept: Vec<OsString> = args[..split].to_vec();
+    let mut moved = index;
+    for (at, arg) in args[split..].iter().enumerate() {
+        let after_flag = at > 0
+            && args[split + at - 1]
+                .to_str()
+                .is_some_and(|before| before.starts_with('-'));
+        if arg == "=" && after_flag {
+            if at == index {
+                kept.push(OsString::new());
+            } else if at < index {
+                moved -= 1;
+            }
+            continue;
+        }
+        kept.push(arg.clone());
+    }
+    (kept, moved)
+}
+
+/// Whether the registered completion script is Bash's.
+fn completing_in_bash() -> bool {
+    std::env::var_os(COMPLETE_VAR).is_some_and(|shell| {
+        std::path::Path::new(&shell)
+            .file_stem()
+            .is_some_and(|name| name == "bash")
+    })
+}
+
 /// Answers a request of a registered completion script, `completion` or `man`. Returns whether it did.
-pub fn answer(cli: &Command, args: Vec<OsString>) -> Result<bool, CliError> {
-    if std::env::var(COMPLETE_VAR).is_ok_and(|shell| Shells::builtins().completer(&shell).is_some())
-    {
+pub fn answer(
+    cli: &Command,
+    generated: &Command,
+    custom: &[String],
+    args: &[OsString],
+) -> Result<bool, CliError> {
+    if completing() {
         let current_dir = std::env::current_dir().ok();
+        let cli = with_completion_stubs(cli.clone(), crate::commands::custom::completion_stubs());
+        let mut args = args.to_vec();
+        if completing_in_bash() {
+            if let Some(index) = std::env::var("_CLAP_COMPLETE_INDEX")
+                .ok()
+                .and_then(|index| index.parse::<usize>().ok())
+            {
+                let (joined, moved) = without_equals(&args, index);
+                args = joined;
+                std::env::set_var("_CLAP_COMPLETE_INDEX", moved.to_string());
+            }
+        }
         CompleteEnv::with_factory(|| cli.clone())
             .var(COMPLETE_VAR)
             .bin(NAME)
             .completer(NAME)
-            .try_complete(args, current_dir.as_deref())
+            .try_complete(args.iter(), current_dir.as_deref())
             .map_err(CliError::other)?;
         return Ok(true);
     }
@@ -112,7 +191,7 @@ pub fn answer(cli: &Command, args: Vec<OsString>) -> Result<bool, CliError> {
         .iter()
         .filter_map(|arg| arg.to_str().map(String::from))
         .collect();
-    if json_help(cli, &words) {
+    if json_help(cli, generated, custom, &words) {
         return Ok(true);
     }
     let positionals = positionals(&words);
@@ -140,6 +219,11 @@ pub fn answer(cli: &Command, args: Vec<OsString>) -> Result<bool, CliError> {
             }
             Ok(true)
         }
+        Some(&(_, DOCS)) => {
+            let dir = positionals.get(1).map_or(".", |&(_, dir)| dir);
+            crate::docs::write(cli, generated, custom, std::path::Path::new(dir))?;
+            Ok(true)
+        }
         _ => Ok(false),
     }
 }
@@ -162,7 +246,7 @@ fn asks_for_help_after(words: &[String], index: usize) -> bool {
 /// `--help` with `--format json` prints the help of the command the words name as JSON. Returns whether it did: not for
 /// words that name no command, which the parser then reports. A `--help` or `-h` is a request for help only where it is
 /// a flag: the value of a flag (`--name -h`) and the words after `--` are not.
-fn json_help(cli: &Command, words: &[String]) -> bool {
+fn json_help(cli: &Command, generated: &Command, custom: &[String], words: &[String]) -> bool {
     let end = words
         .iter()
         .position(|word| word == "--")
@@ -175,8 +259,10 @@ fn json_help(cli: &Command, words: &[String]) -> bool {
     }
     let mut cli = cli.clone();
     cli.build();
+    let mut generated = generated.clone();
+    generated.build();
     let path: Vec<&str> = path.into_iter().map(|(_, word)| word).collect();
-    let Some(help) = help::describe(&cli, &path) else {
+    let Some(help) = help::describe(&cli, &generated, &path, custom) else {
         return false;
     };
     printer::set_style(printer::Style::new(Some(printer::Format::Json), false));
@@ -226,7 +312,7 @@ pub fn unknown_shell(shell: &str) -> CliError {
 
 /// The words of the arguments that are not flags or the values of flags, each with its place in `args`. The scan ends
 /// at a flag that clap answers itself (`--help`, `-V`): nothing after it is run.
-fn positionals(args: &[String]) -> Vec<(usize, &str)> {
+pub fn positionals(args: &[String]) -> Vec<(usize, &str)> {
     scan(args).0
 }
 

@@ -2,12 +2,15 @@
 //! it, and `status` says where each credential comes from. A flag or an environment variable always wins over a stored
 //! credential, and no credential is printed or logged.
 
+pub mod credentials;
+
 use std::io::{BufRead, IsTerminal};
 
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
-use serde_json::{json, Map, Value};
+use serde::Serialize;
+use serde_json::{Map, Value};
 
-use crate::credentials::{self, CredentialStore};
+use self::credentials::CredentialStore;
 use crate::debug;
 use crate::error::CliError;
 use crate::printer::{self, colorize};
@@ -54,8 +57,16 @@ impl Credential {
         &[]
     }
 
+    /// Which values are secret, in the order a prompt asks for them, so that the terminal does not show them as they are typed.
+    fn secrets(self) -> &'static [bool] {
+        match self {
+            Self::Token => &[true],
+            Self::ApiKey => &[true],
+        }
+    }
+
     /// Whether it has a client ID, which `--oauth-client-id` gives.
-    fn has_client_id(self) -> bool {
+    pub fn has_client_id(self) -> bool {
         self.parts().first() == Some(&CLIENT_ID_PART)
     }
 
@@ -84,14 +95,14 @@ impl Credential {
     }
 }
 
-#[derive(ClapArgs, Clone)]
+#[derive(ClapArgs)]
 #[command(subcommand_required = true, arg_required_else_help = true)]
 pub struct Args {
     #[command(subcommand)]
     command: AuthCommand,
 }
 
-#[derive(Subcommand, Clone)]
+#[derive(Subcommand)]
 enum AuthCommand {
     /// Store a credential, so that later runs use it
     Login(Login),
@@ -101,7 +112,7 @@ enum AuthCommand {
     Status,
 }
 
-#[derive(ClapArgs, Clone)]
+#[derive(ClapArgs)]
 struct Login {
     /// Read the credential from standard input, one value to a line
     #[arg(long, conflicts_with = "from_env")]
@@ -117,7 +128,7 @@ struct Login {
     no_verify: bool,
 }
 
-#[derive(ClapArgs, Clone)]
+#[derive(ClapArgs)]
 struct Logout {
     /// Which credential to remove. Without it every stored credential goes
     #[arg(long, value_enum, value_name = "SCHEME")]
@@ -242,6 +253,7 @@ impl Login {
             from_env: self.from_env,
             no_verify: self.no_verify,
             client_id: None,
+            values: None,
         };
         capture(cli, debug, &how).await
     }
@@ -255,6 +267,8 @@ pub struct Capture {
     pub no_verify: bool,
     /// The OAuth client ID, when the line gives it, so that standard input holds only the client secret.
     pub client_id: Option<String>,
+    /// The values a person already typed for it, so that standard input is not read again.
+    pub values: Option<Vec<String>>,
 }
 
 /// Reads the credential from the environment or from standard input, checks it with the API, and stores it.
@@ -286,6 +300,8 @@ pub async fn capture(cli: &mut Cli, debug: &debug::Debug, how: &Capture) -> Resu
             ))
         })?;
         given.into_iter().map(String::from).collect()
+    } else if let Some(values) = &how.values {
+        values.clone()
     } else {
         let stdin = std::io::stdin();
         read_values(
@@ -293,6 +309,7 @@ pub async fn capture(cli: &mut Cli, debug: &debug::Debug, how: &Capture) -> Resu
             how.client_id.as_deref(),
             &mut stdin.lock(),
             stdin.is_terminal(),
+            false,
         )?
     };
     if !how.no_verify {
@@ -316,45 +333,198 @@ pub async fn capture(cli: &mut Cli, debug: &debug::Debug, how: &Capture) -> Resu
 }
 
 /// Reads the values of a credential from `input`, one to a line. A terminal is told what to type. The client ID that the
-/// line gave is not read again, and is trimmed like a line is.
+/// line gave is not read again, and is trimmed like a line is. With `optional`, an empty first answer gives no values.
 fn read_values(
     credential: Credential,
     client_id: Option<&str>,
     input: &mut impl BufRead,
     prompt: bool,
+    optional: bool,
 ) -> Result<Vec<String>, CliError> {
     let names = match credential.parts() {
         [] => vec![credential.label()],
         parts => parts.to_vec(),
     };
-    names
-        .into_iter()
-        .map(|name| {
-            if let (CLIENT_ID_PART, Some(given)) = (name, client_id) {
-                return match given.trim() {
-                    "" => Err(CliError::Validation(
+    let mut values = Vec::new();
+    for (index, name) in names.into_iter().enumerate() {
+        if let (CLIENT_ID_PART, Some(given)) = (name, client_id) {
+            match given.trim() {
+                "" => {
+                    return Err(CliError::Validation(
                         "--oauth-client-id is empty".to_string(),
-                    )),
-                    id => Ok(id.to_string()),
-                };
+                    ))
+                }
+                id => values.push(id.to_string()),
             }
-            if prompt {
-                eprint!("{name}: ");
-            }
-            let mut line = String::new();
-            input.read_line(&mut line).map_err(|error| {
-                CliError::Auth(format!(
-                    "cannot read the {name} from standard input: {error}"
-                ))
-            })?;
-            match line.trim() {
-                "" => Err(CliError::Auth(format!(
+            continue;
+        }
+        let echo =
+            (prompt && credential.secrets().get(index).copied().unwrap_or(true)).then(EchoOff::new);
+        let hidden = echo.as_ref().is_some_and(EchoOff::active);
+        if prompt {
+            eprint!("{name}{}: ", if hidden { " (hidden)" } else { "" });
+        }
+        let mut line = String::new();
+        let read = input.read_line(&mut line);
+        drop(echo);
+        if hidden {
+            eprintln!();
+        }
+        read.map_err(|error| {
+            CliError::Auth(format!(
+                "cannot read the {name} from standard input: {error}"
+            ))
+        })?;
+        match line.trim() {
+            "" if optional && values.is_empty() => return Ok(Vec::new()),
+            "" => {
+                return Err(CliError::Auth(format!(
                     "no {name} on standard input: pipe it in, or type it and press Enter"
-                ))),
-                value => Ok(value.to_string()),
+                )))
             }
-        })
-        .collect()
+            value => values.push(value.to_string()),
+        }
+    }
+    Ok(values)
+}
+
+/// Turns the echo of the terminal off while it lives, on Unix, so that a secret typed at a prompt is not shown. Elsewhere, and
+/// when standard input is no terminal, it does nothing.
+struct EchoOff {
+    #[cfg(unix)]
+    saved: Option<libc::termios>,
+}
+
+/// The signals that end a run, which find the echo back on.
+#[cfg(unix)]
+const ENDING_SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
+
+/// The terminal before the echo went off and what each of `ENDING_SIGNALS` did before, written before the handler that reads
+/// them is set. Prompts never overlap, so one is enough.
+#[cfg(unix)]
+struct Before(std::cell::UnsafeCell<std::mem::MaybeUninit<(libc::termios, [libc::sigaction; 4])>>);
+
+// SAFETY: written only while no handler that reads it is set.
+#[cfg(unix)]
+unsafe impl Sync for Before {}
+
+#[cfg(unix)]
+static BEFORE: Before = Before(std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit()));
+
+/// Puts the echo back, then does what the signal did before: ends the run, or runs the handler that was set, such as the one
+/// of `Hooks::on_signal`, with the flags it was set with.
+#[cfg(unix)]
+extern "C" fn restore_and_pass_on(
+    signal: libc::c_int,
+    info: *mut libc::siginfo_t,
+    context: *mut libc::c_void,
+) {
+    // SAFETY: `BEFORE` was written before this handler was set, and `tcsetattr`, `sigaction` and `raise` are
+    // async-signal-safe. A handler is called the way its flags say it was set.
+    unsafe {
+        let (terminal, previous) = (*BEFORE.0.get()).assume_init_ref();
+        libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, terminal);
+        let Some(index) = ENDING_SIGNALS.iter().position(|ending| *ending == signal) else {
+            return;
+        };
+        let previous = &previous[index];
+        match previous.sa_sigaction {
+            libc::SIG_IGN => {}
+            libc::SIG_DFL => {
+                libc::sigaction(signal, previous, std::ptr::null_mut());
+                libc::raise(signal);
+            }
+            handler if previous.sa_flags & libc::SA_SIGINFO != 0 => {
+                let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
+                    std::mem::transmute(handler);
+                handler(signal, info, context);
+            }
+            handler => {
+                let handler: extern "C" fn(libc::c_int) = std::mem::transmute(handler);
+                handler(signal);
+            }
+        }
+    }
+}
+
+impl EchoOff {
+    fn new() -> Self {
+        #[cfg(unix)]
+        {
+            // SAFETY: `termios` and `sigaction` are plain data that `tcgetattr` and `sigaction` fill before they are read.
+            // `BEFORE` is written before the handler that reads it is set, and the calls only change the terminal of
+            // standard input and the handlers of `ENDING_SIGNALS`, which `drop` puts back.
+            unsafe {
+                let mut attrs: libc::termios = std::mem::zeroed();
+                if libc::tcgetattr(libc::STDIN_FILENO, &mut attrs) != 0 {
+                    return Self { saved: None };
+                }
+                let mut previous: [libc::sigaction; 4] = std::mem::zeroed();
+                for (signal, action) in ENDING_SIGNALS.iter().zip(previous.iter_mut()) {
+                    libc::sigaction(*signal, std::ptr::null(), action);
+                }
+                (*BEFORE.0.get()).write((attrs, previous));
+                let mut ours: libc::sigaction = std::mem::zeroed();
+                let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
+                    restore_and_pass_on;
+                ours.sa_sigaction = handler as libc::sighandler_t;
+                ours.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
+                libc::sigemptyset(&mut ours.sa_mask);
+                for (signal, action) in ENDING_SIGNALS.iter().zip(previous.iter()) {
+                    if action.sa_sigaction != libc::SIG_IGN {
+                        libc::sigaction(*signal, &ours, std::ptr::null_mut());
+                    }
+                }
+                let saved = attrs;
+                attrs.c_lflag &= !libc::ECHO;
+                if libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &attrs) != 0 {
+                    restore_handlers(&previous);
+                    return Self { saved: None };
+                }
+                Self { saved: Some(saved) }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {}
+        }
+    }
+
+    /// Whether the echo is off.
+    fn active(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.saved.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+}
+
+/// Sets back the handlers, and their flags, that `ENDING_SIGNALS` had before the echo went off.
+#[cfg(unix)]
+fn restore_handlers(previous: &[libc::sigaction; 4]) {
+    for (signal, action) in ENDING_SIGNALS.iter().zip(previous.iter()) {
+        // SAFETY: each action was read by `sigaction` for the same signal.
+        unsafe {
+            libc::sigaction(*signal, action, std::ptr::null_mut());
+        }
+    }
+}
+
+impl Drop for EchoOff {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(saved) = self.saved {
+            // SAFETY: puts back the attributes `new` read; `BEFORE` was written by `new`.
+            unsafe {
+                libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &saved);
+                restore_handlers(&(*BEFORE.0.get()).assume_init_ref().1);
+            }
+        }
+    }
 }
 
 /// Checks the credential with a request of the API, as the commands would send it. Nothing is stored for a credential
@@ -440,13 +610,35 @@ impl Logout {
     }
 }
 
+/// What `auth status` says: where the credentials come from, in the order the CLI looks.
+#[derive(Serialize)]
+struct Status {
+    cli: &'static str,
+    backend: Option<&'static str>,
+    schemes: Vec<Scheme>,
+}
+
+/// Where one credential comes from.
+#[derive(Serialize)]
+pub struct Scheme {
+    pub scheme: &'static str,
+    logged_in: bool,
+    pub sources: Vec<Source>,
+}
+
+#[derive(Serialize)]
+pub struct Source {
+    pub state: &'static str,
+    source: String,
+}
+
 /// Where a credential comes from. The flag or the variable is used before the stored credential, which is then shadowed.
 fn describe(
     credential: Credential,
     given: bool,
     stored: Option<bool>,
     backend: Option<&str>,
-) -> Value {
+) -> Scheme {
     let entry = match backend {
         Some(backend) => format!("{backend} entry {NAME}:{}", credential.name()),
         None => "credential store".to_string(),
@@ -457,25 +649,39 @@ fn describe(
         Some(false) => "missing",
         None => "unavailable",
     };
-    json!({
-        "scheme": credential.name(),
-        "logged_in": given || stored == Some(true),
-        "sources": [
-            { "state": if given { "active" } else { "missing" }, "source": credential.setting() },
-            { "state": state, "source": entry },
+    Scheme {
+        scheme: credential.name(),
+        logged_in: given || stored == Some(true),
+        sources: vec![
+            Source {
+                state: if given { "active" } else { "missing" },
+                source: credential.setting().to_string(),
+            },
+            Source {
+                state,
+                source: entry,
+            },
         ],
-    })
+    }
+}
+
+fn status_of(backend: Option<&'static str>, schemes: Vec<Scheme>) -> Status {
+    Status {
+        cli: NAME,
+        backend,
+        schemes,
+    }
 }
 
 /// The status as text for a person: what each source holds, and how to log in where nothing does.
-fn status_text(status: &Value) -> String {
+fn status_text(status: &Status) -> String {
     let mut lines = vec![format!(
         "{NAME}: credentials are kept in the {} store",
-        status["backend"].as_str().unwrap_or("unavailable")
+        status.backend.unwrap_or("unavailable")
     )];
-    for scheme in status["schemes"].as_array().into_iter().flatten() {
-        let name = scheme["scheme"].as_str().unwrap_or_default();
-        let logged_in = scheme["logged_in"].as_bool().unwrap_or(false);
+    for scheme in &status.schemes {
+        let name = scheme.scheme;
+        let logged_in = scheme.logged_in;
         lines.push(format!(
             "  {name}: {}",
             if logged_in {
@@ -484,12 +690,8 @@ fn status_text(status: &Value) -> String {
                 "not logged in"
             }
         ));
-        for source in scheme["sources"].as_array().into_iter().flatten() {
-            lines.push(format!(
-                "    {:<11} {}",
-                source["state"].as_str().unwrap_or_default(),
-                source["source"].as_str().unwrap_or_default()
-            ));
+        for source in &scheme.sources {
+            lines.push(format!("    {:<11} {}", source.state, source.source));
         }
         if !logged_in {
             lines.push(format!(
@@ -514,10 +716,12 @@ fn status(cli: &Cli) -> Result<(), CliError> {
             backend,
         ));
     }
-    let status = json!({ "cli": NAME, "backend": backend, "schemes": schemes });
+    let status = status_of(backend, schemes);
     if printer::style().format == printer::Format::Table {
         printer::print_text(&status_text(&status));
     } else {
+        let status =
+            serde_json::to_value(&status).map_err(|error| CliError::other(error.to_string()))?;
         printer::print_value(&status, &crate::layout::Layout::default());
     }
     Ok(())

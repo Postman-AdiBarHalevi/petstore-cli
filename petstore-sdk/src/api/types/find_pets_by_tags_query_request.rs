@@ -1,10 +1,11 @@
 pub use crate::prelude::*;
 
-/// Query parameters for Finds Pets by tags.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Query parameters for Finds Pets by tags
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct FindPetsByTagsQueryRequest {
     /// Tags to filter by
-    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
 }
 
 impl FindPetsByTagsQueryRequest {
@@ -26,11 +27,7 @@ impl FindPetsByTagsQueryRequestBuilder {
     }
 
     /// Consumes the builder and constructs a [`FindPetsByTagsQueryRequest`].
-    /// This method will fail if any of the following fields are not set:
-    /// - [`tags`](FindPetsByTagsQueryRequestBuilder::tags)
     pub fn build(self) -> Result<FindPetsByTagsQueryRequest, BuildError> {
-        Ok(FindPetsByTagsQueryRequest {
-            tags: self.tags.ok_or_else(|| BuildError::missing_field("tags"))?,
-        })
+        Ok(FindPetsByTagsQueryRequest { tags: self.tags })
     }
 }

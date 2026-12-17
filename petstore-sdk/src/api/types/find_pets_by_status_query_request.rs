@@ -1,10 +1,11 @@
 pub use crate::prelude::*;
 
-/// Query parameters for Finds Pets by status.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Query parameters for Finds Pets by status
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct FindPetsByStatusQueryRequest {
     /// Status values that need to be considered for filter
-    pub status: FindPetsByStatusStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<FindPetsByStatusStatus>,
 }
 
 impl FindPetsByStatusQueryRequest {
@@ -26,13 +27,9 @@ impl FindPetsByStatusQueryRequestBuilder {
     }
 
     /// Consumes the builder and constructs a [`FindPetsByStatusQueryRequest`].
-    /// This method will fail if any of the following fields are not set:
-    /// - [`status`](FindPetsByStatusQueryRequestBuilder::status)
     pub fn build(self) -> Result<FindPetsByStatusQueryRequest, BuildError> {
         Ok(FindPetsByStatusQueryRequest {
-            status: self
-                .status
-                .ok_or_else(|| BuildError::missing_field("status"))?,
+            status: self.status,
         })
     }
 }

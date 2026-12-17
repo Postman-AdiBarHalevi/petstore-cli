@@ -30,9 +30,9 @@ impl StoreClient {
         }
     }
 
-    /// Returns pet inventories by status.
+    /// Returns pet inventories by status
     ///
-    /// Returns a map of status codes to quantities.
+    /// Returns a map of status codes to quantities
     ///
     /// # Arguments
     ///
@@ -66,9 +66,9 @@ impl StoreClient {
         self.http_client.send_json(request, options.as_ref()).await
     }
 
-    /// Place an order for a pet.
+    /// Place an order for a pet
     ///
-    /// Place a new order in the store.
+    /// Place a new order in the store
     ///
     /// # Arguments
     ///
@@ -99,7 +99,7 @@ impl StoreClient {
         self.http_client.send_json(request, options.as_ref()).await
     }
 
-    /// Find purchase order by ID.
+    /// Find purchase order by ID
     ///
     /// For valid response try integer IDs with value <= 5 or > 10. Other values will generate exceptions.
     ///
@@ -115,7 +115,7 @@ impl StoreClient {
         &self,
         order_id: i64,
         options: Option<RequestOptions>,
-    ) -> Result<Order, crate::error::ApiError> {
+    ) -> Result<String, crate::error::ApiError> {
         let url = format!("/store/order/{}", order_id);
 
         let mut request = self.http_client.get(url);
@@ -123,12 +123,27 @@ impl StoreClient {
         let config = self.config.get_store_config();
         request = crate::core::HttpClient::apply_custom_headers(request, &config);
 
-        self.http_client.send_json(request, options.as_ref()).await
+        let response = self
+            .http_client
+            .send_with_retry(request, options.as_ref())
+            .await?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(crate::error::ApiError::from_response(
+                status,
+                Some(body.as_str()),
+            ));
+        }
+
+        let result = response.text().await?;
+        Ok(result)
     }
 
-    /// Delete purchase order by identifier.
+    /// Delete purchase order by ID
     ///
-    /// For valid response try integer IDs with value < 1000. Anything above 1000 or non-integers will generate API errors.
+    /// For valid response try integer IDs with value < 1000. Anything above 1000 or nonintegers will generate API errors
     ///
     /// # Arguments
     ///
@@ -137,7 +152,7 @@ impl StoreClient {
     ///
     /// # Returns
     ///
-    /// order deleted
+    /// No content is returned by this endpoint.
     pub async fn delete_order(
         &self,
         order_id: i64,

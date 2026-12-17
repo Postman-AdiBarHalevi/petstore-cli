@@ -7,6 +7,7 @@ use crate::input;
 use crate::layout::Layout;
 
 #[derive(ClapArgs)]
+#[command(after_help = "Docs: http://swagger.io")]
 pub struct Args {
     #[arg(long = "username", help = "The user name for login")]
     username: Option<String>,
@@ -31,6 +32,8 @@ pub async fn run(args: Args, client: &impl crate::Api) -> Result<crate::Output, 
         username: params.scalar("username", args.username)?,
         password: params.scalar("password", args.password)?,
     };
+    crate::error::sending("GET");
     let response = client.user_login(&request).await?;
+    crate::error::sent();
     Ok(crate::Output::Text(response))
 }

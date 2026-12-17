@@ -1,6 +1,6 @@
 [package]
 name = "petstore"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Command line client for the petstore API"
 homepage = "https://github.com/Postman-AdiBarHalevi/petstore-cli"
@@ -18,12 +18,17 @@ clap_complete = { version = "4", features = ["unstable-dynamic"] }
 clap_mangen = "0.2"
 dotenvy = "0.15"
 jmespath = "0.5"
-serde = "1"
+reqwest = { version = "0.12.5", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "signal"] }
 
 # The OS keyring, absent on musl: the secret service reaches D-Bus through libdbus, which a static binary cannot link
 # (a musl build keeps credentials in a file when the user opts in). `vendored` builds libdbus from source, so the build
 # needs no system library, and `crypto-rust` encrypts the session in pure Rust, so it needs no OpenSSL.
 [target.'cfg(not(target_env = "musl"))'.dependencies]
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+
+# Turns the echo of the terminal off while a prompt reads a secret.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

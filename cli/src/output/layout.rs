@@ -157,13 +157,8 @@ impl Shown {
     }
 
     fn field(path: &str) -> Self {
-        let heading = Heading {
-            title: path.to_string(),
-            right: false,
-            max_width: printer::MAX_COLUMN_WIDTH,
-        };
         Self {
-            heading,
+            heading: Heading::of_field(path),
             path: path.to_string(),
             date: false,
         }

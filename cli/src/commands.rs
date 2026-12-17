@@ -12,6 +12,7 @@ mod user;
 pub enum Command {
     #[command(
         name = "pet",
+        about = "Operations on 'pet'",
         subcommand_required = true,
         arg_required_else_help = true
     )]
@@ -21,6 +22,7 @@ pub enum Command {
     },
     #[command(
         name = "store",
+        about = "Operations on 'store'",
         subcommand_required = true,
         arg_required_else_help = true
     )]
@@ -30,6 +32,7 @@ pub enum Command {
     },
     #[command(
         name = "user",
+        about = "Operations on 'user'",
         subcommand_required = true,
         arg_required_else_help = true
     )]
@@ -64,6 +67,15 @@ impl Command {
             Self::Pet { command } => command.layout(),
             Self::Store { command } => command.layout(),
             Self::User { command } => command.layout(),
+        }
+    }
+
+    /// Whether the command sends one request and prints its response, which `--format http` shows.
+    pub fn sends_one_request(&self) -> bool {
+        match self {
+            Self::Pet { command } => command.sends_one_request(),
+            Self::Store { command } => command.sends_one_request(),
+            Self::User { command } => command.sends_one_request(),
         }
     }
 }

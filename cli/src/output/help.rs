@@ -12,8 +12,12 @@ const PROPERTIES: &str = "properties";
 /// does not keep what they take: the value name cannot tell them from the flag of a spec parameter named `json`.
 const JSON_FLAGS: &[(&str, &str)] = &[
     ("pet add", "body"),
+    ("pet add", "category"),
+    ("pet add", "tags"),
     ("pet add", "params"),
     ("pet update", "body"),
+    ("pet update", "category"),
+    ("pet update", "tags"),
     ("pet update", "params"),
     ("pet find-pets-by-status", "params"),
     ("pet find-pets-by-tags", "params"),
@@ -44,8 +48,6 @@ const FILE_FLAGS: &[(&str, &str)] = &[("pet upload-file", "file")];
 /// The flags of required parameters, listed as the flags that take JSON are. `--params` may give the value, so clap
 /// does not ask for the flag, but the command does.
 const REQUIRED_BY_PARAMS: &[(&str, &str)] = &[
-    ("pet find-pets-by-status", "status"),
-    ("pet find-pets-by-tags", "tags"),
     ("pet get-pet-by-id", "pet-id"),
     ("pet update-pet-with-form", "pet-id"),
     ("pet delete", "pet-id"),
@@ -55,6 +57,53 @@ const REQUIRED_BY_PARAMS: &[(&str, &str)] = &[
     ("user get-user-by-name", "username"),
     ("user update", "username"),
     ("user delete", "username"),
+];
+
+/// Whether each generated command changes data, as the words of the command: true when its HTTP method is not a read. A
+/// command the generator did not make is not listed, so its help says nothing about it.
+const CHANGES_DATA: &[(&str, bool)] = &[
+    ("pet add", true),
+    ("pet update", true),
+    ("pet find-pets-by-status", false),
+    ("pet find-pets-by-tags", false),
+    ("pet get-pet-by-id", false),
+    ("pet update-pet-with-form", true),
+    ("pet delete", true),
+    ("pet upload-file", true),
+    ("store get-inventory", false),
+    ("store place-order", true),
+    ("store get-order-by-id", false),
+    ("store delete-order", true),
+    ("user create", true),
+    ("user create-users-with-list-input", true),
+    ("user login", false),
+    ("user logout", false),
+    ("user get-user-by-name", false),
+    ("user update", true),
+    ("user delete", true),
+];
+
+/// The page each command that names one has as its documentation, as the words of the command and the address.
+const DOCS_URLS: &[(&str, &str)] = &[
+    ("pet add", "http://swagger.io"),
+    ("pet update", "http://swagger.io"),
+    ("pet find-pets-by-status", "http://swagger.io"),
+    ("pet find-pets-by-tags", "http://swagger.io"),
+    ("pet get-pet-by-id", "http://swagger.io"),
+    ("pet update-pet-with-form", "http://swagger.io"),
+    ("pet delete", "http://swagger.io"),
+    ("pet upload-file", "http://swagger.io"),
+    ("store get-inventory", "http://swagger.io"),
+    ("store place-order", "http://swagger.io"),
+    ("store get-order-by-id", "http://swagger.io"),
+    ("store delete-order", "http://swagger.io"),
+    ("user create", "http://swagger.io"),
+    ("user create-users-with-list-input", "http://swagger.io"),
+    ("user login", "http://swagger.io"),
+    ("user logout", "http://swagger.io"),
+    ("user get-user-by-name", "http://swagger.io"),
+    ("user update", "http://swagger.io"),
+    ("user delete", "http://swagger.io"),
 ];
 
 /// What a flag takes: a word, a number, a switch, one of a few words, JSON, or the path of a file.
@@ -102,26 +151,51 @@ fn integer_types() -> [TypeId; 10] {
 }
 
 /// The help of the command that the words name, or `None` when they name none. `root` must be built, so that its
-/// commands hold the global flags. Words after the command, the values of its flags, are left alone.
-pub fn describe(root: &Command, words: &[&str]) -> Option<Value> {
-    describe_with(root, words, special, required_by_params)
+/// commands hold the global flags. Words after the command, the values of its flags, are left alone. `custom` holds the
+/// words of the commands written by hand: the generator did not make them, so the help does not say if they change data
+/// and has no documentation page for them.
+pub fn describe(
+    root: &Command,
+    generated: &Command,
+    words: &[&str],
+    custom: &[String],
+) -> Option<Value> {
+    describe_with(
+        root,
+        generated,
+        words,
+        custom,
+        special,
+        required_by_params,
+        changes_data,
+        docs_url,
+    )
 }
 
 fn describe_with(
     root: &Command,
+    generated: &Command,
     words: &[&str],
+    custom: &[String],
     special: fn(&str, &str) -> Option<FlagType>,
     required_by_params: fn(&str, &str) -> bool,
+    changes_data: fn(&str) -> Option<bool>,
+    docs_url: fn(&str) -> Option<&'static str>,
 ) -> Option<Value> {
     let mut command = root;
+    let mut source = generated;
     let mut names = vec![root.get_name()];
+    let mut generated_names = vec![generated.get_name()];
     for word in words {
         if !command.has_subcommands() {
             break;
         }
         command = command.find_subcommand(word)?;
+        source = source.find_subcommand(word)?;
         names.push(command.get_name());
+        generated_names.push(source.get_name());
     }
+    let path = generated_names[1..].join(" ");
     let mut help = Map::new();
     help.insert("name".into(), names.join(" ").into());
     help.insert(
@@ -132,8 +206,13 @@ fn describe_with(
         help.insert("commands".into(), commands(command).into());
     } else {
         help.insert("outputFields".into(), output_fields(command).into());
+        if let Some(changes) = changes_data(&path).filter(|_| !custom.contains(&path)) {
+            help.insert("changesData".into(), changes.into());
+        }
+        if let Some(url) = docs_url(&path).filter(|_| !custom.contains(&path)) {
+            help.insert("docsUrl".into(), url.into());
+        }
     }
-    let path = names[1..].join(" ");
     let flags: Vec<Value> = command
         .get_arguments()
         .filter(|arg| !arg.is_hide_set() && !matches!(arg.get_id().as_str(), "help" | "version"))
@@ -235,6 +314,20 @@ fn required_by_params(command: &str, flag: &str) -> bool {
     REQUIRED_BY_PARAMS
         .iter()
         .any(|(listed_command, listed_flag)| *listed_command == command && *listed_flag == flag)
+}
+
+fn changes_data(command: &str) -> Option<bool> {
+    CHANGES_DATA
+        .iter()
+        .find(|(listed, _)| *listed == command)
+        .map(|(_, changes)| *changes)
+}
+
+fn docs_url(command: &str) -> Option<&'static str> {
+    DOCS_URLS
+        .iter()
+        .find(|(listed, _)| *listed == command)
+        .map(|(_, url)| *url)
 }
 
 /// What a flag takes, as far as clap tells: a switch, one of a few words, a number, or else a word.

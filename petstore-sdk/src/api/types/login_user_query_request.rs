@@ -1,6 +1,6 @@
 pub use crate::prelude::*;
 
-/// Query parameters for Logs user into the system.
+/// Query parameters for Logs user into the system
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct LoginUserQueryRequest {
     /// The user name for login

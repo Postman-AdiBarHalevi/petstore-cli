@@ -13,22 +13,22 @@ mod update;
 
 #[derive(Subcommand)]
 pub enum Command {
-    #[command(name = "create", about = "Create user.")]
+    #[command(name = "create", about = "Create user")]
     Create(create::Args),
     #[command(
         name = "create-users-with-list-input",
-        about = "Creates list of users with given input array."
+        about = "Creates list of users with given input array"
     )]
     CreateUsersWithListInput(create_users_with_list_input::Args),
-    #[command(name = "login", about = "Logs user into the system.")]
+    #[command(name = "login", about = "Logs user into the system")]
     Login(login::Args),
-    #[command(name = "logout", about = "Logs out current logged in user session.")]
+    #[command(name = "logout", about = "Logs out current logged in user session")]
     Logout(logout::Args),
-    #[command(name = "get-user-by-name", about = "Get user by user name.")]
+    #[command(name = "get-user-by-name", about = "Get user by user name")]
     GetUserByName(get_user_by_name::Args),
-    #[command(name = "update", about = "Update user resource.")]
+    #[command(name = "update", about = "Update user")]
     Update(update::Args),
-    #[command(name = "delete", about = "Delete user resource.")]
+    #[command(name = "delete", about = "Delete user")]
     Delete(delete::Args),
 }
 
@@ -71,6 +71,19 @@ impl Command {
             Self::GetUserByName(args) => get_user_by_name::layout(args),
             Self::Update(args) => update::layout(args),
             Self::Delete(args) => delete::layout(args),
+        }
+    }
+
+    /// Whether the command sends one request and prints its response, which `--format http` shows.
+    pub fn sends_one_request(&self) -> bool {
+        match self {
+            Self::Create(_) => true,
+            Self::CreateUsersWithListInput(_) => true,
+            Self::Login(_) => true,
+            Self::Logout(_) => true,
+            Self::GetUserByName(_) => true,
+            Self::Update(_) => true,
+            Self::Delete(_) => true,
         }
     }
 }

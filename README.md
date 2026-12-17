@@ -1,7 +1,6 @@
 # petstore CLI
 
 [![fern shield](https://img.shields.io/badge/%F0%9F%8C%BF-CLI%20generated%20by%20Fern-brightgreen)](https://buildwithfern.com?utm_source=github&utm_medium=github&utm_campaign=readme&utm_source=https%3A%2F%2Fgithub.com%2FPostman-AdiBarHalevi%2Fpetstore-cli)
-[![npm shield](https://img.shields.io/npm/v/@adi-postman-private/petstore-cli-test)](https://www.npmjs.com/package/@adi-postman-private/petstore-cli-test)
 
 Command-line interface for the petstore API.
 
@@ -26,31 +25,6 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Postman-AdiBarHalevi/pe
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "irm https://github.com/Postman-AdiBarHalevi/petstore-cli/releases/latest/download/petstore-installer.ps1 | iex"
-```
-
-### npm
-
-```bash
-npm install -g @adi-postman-private/petstore-cli-test
-```
-
-Or run it without installing:
-
-```bash
-npx @adi-postman-private/petstore-cli-test --help
-```
-
-### Homebrew (macOS / Linux)
-
-```bash
-brew install Postman-AdiBarHalevi/petstore-cli-tap/petstore
-```
-
-### Scoop (Windows)
-
-```powershell
-scoop bucket add Postman-AdiBarHalevi https://github.com/Postman-AdiBarHalevi/petstore-cli-tap
-scoop install petstore
 ```
 
 ### Build from source
@@ -84,8 +58,8 @@ petstore --help
 Run a command, and see what it takes:
 
 ```bash
-petstore store get-inventory
-petstore store get-inventory --help
+petstore pet find-pets-by-status
+petstore pet find-pets-by-status --help
 ```
 
 ## Usage
@@ -120,12 +94,16 @@ See [reference.md](./reference.md) for every command and the flags it takes.
 
 The variables with no flag of their own. The variable of a flag is in [reference.md](./reference.md#global-flags).
 
-| Variable                    | Description                                                                                                           |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `PETSTORE_TIMEOUT_SECS`     | Total time, in seconds, a request may take                                                                            |
-| `PETSTORE_LOG`              | A filter such as `debug` or `app=trace`: the lines of `--debug` go to standard error when it names `debug` or `trace` |
-| `PETSTORE_LOG_FILE`         | A directory: the lines of `--debug` also go there, one JSON object to a line, a file for each day                     |
-| `PETSTORE_CREDENTIAL_STORE` | Set to `file` to keep credentials in a file instead of the operating system store                                     |
+| Variable                    | Description                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `PETSTORE_TIMEOUT_SECS`     | Total time, in seconds, a request may take                                                                                           |
+| `PETSTORE_PROXY`            | An http or https proxy URL for this CLI, instead of `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`, which it reads when this is not set |
+| `PETSTORE_NO_PROXY`         | Hosts that go direct, past the proxy of this CLI, before `NO_PROXY`                                                                  |
+| `PETSTORE_CA_BUNDLE`        | A PEM file whose certificates are trusted as well as the ones of the operating system, before `SSL_CERT_FILE`                        |
+| `PETSTORE_INSECURE`         | Set to `1`, `true` or `yes` to skip the check of the certificate of the server, for debugging only                                   |
+| `PETSTORE_LOG`              | A filter such as `debug` or `app=trace`: the lines of `--debug` go to standard error when it names `debug` or `trace`                |
+| `PETSTORE_LOG_FILE`         | A directory: the lines of `--debug` also go there, one JSON object to a line, a file for each day                                    |
+| `PETSTORE_CREDENTIAL_STORE` | Set to `file` to keep credentials in a file instead of the operating system store                                                    |
 
 ### Debugging
 

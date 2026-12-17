@@ -106,7 +106,10 @@ fn with_suffix(user_agent: &str, suffix: Option<&str>) -> Result<Option<String>,
 }
 
 /// The text of a variable without the blanks around it, or `None` when it is not set or is blank.
-fn variable_text<'a>(name: &str, value: Option<&'a OsStr>) -> Result<Option<&'a str>, CliError> {
+pub(crate) fn variable_text<'a>(
+    name: &str,
+    value: Option<&'a OsStr>,
+) -> Result<Option<&'a str>, CliError> {
     let Some(value) = value else {
         return Ok(None);
     };
