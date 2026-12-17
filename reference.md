@@ -7,6 +7,14 @@ Every command of `petstore` that the spec gives it, and the flags it takes. `pet
 - [`petstore pet`](#petstore-pet)
 - [`petstore store`](#petstore-store)
 - [`petstore user`](#petstore-user)
+<!-- cli:start -->
+- [`petstore`](#petstore)
+<!-- cli:end -->
+
+<!-- cli:start -->
+- [`petstore auth`](#petstore-auth)
+<!-- cli:end -->
+
 
 ---
 
@@ -299,6 +307,60 @@ Delete user
 | ------------ | ------ | -------- | ---------------------------------------------------------- |
 | `--username` | string | Yes      | The name that needs to be deleted                          |
 | `--params`   | JSON   | No       | Additional parameters as JSON (overrides individual flags) |
+
+<!-- cli:start -->
+---
+
+### `petstore`
+
+#### `petstore errors`
+
+List the exit codes and what they mean
+
+#### `petstore completion`
+
+Turn on tab completion for your shell
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `<SHELL>` | string | Yes | Target shell (bash, zsh, fish, powershell, elvish), or `install` |
+| `<INSTALL_SHELL>` | string | No | With `install`: the shell to turn it on for, by default the one you are using |
+
+#### `petstore man`
+
+Generate a man page (roff format)
+
+<!-- cli:end -->
+
+<!-- cli:start -->
+---
+
+### `petstore auth`
+
+#### `petstore auth login`
+
+Store a credential, so that later runs use it
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--with-token` | boolean | No | Read the credential from standard input, one value to a line |
+| `--from-env` | boolean | No | Store the credential that the flags and the environment give |
+| `--scheme` | string | No | Which credential to store, when the CLI takes several |
+| `--no-verify` | boolean | No | Store the credential without checking it with a request of the API |
+
+#### `petstore auth logout`
+
+Remove stored credentials
+
+| Flag | Type | Required | Description |
+|------|------|----------|-------------|
+| `--scheme` | string | No | Which credential to remove. Without it every stored credential goes |
+
+#### `petstore auth status`
+
+Show where each credential comes from
+
+<!-- cli:end -->
 
 ---
 
